@@ -1,0 +1,4 @@
+platformio>=6.1
+paho-mqtt>=2.0
+matplotlib>=3.8
+numpy>=1.26

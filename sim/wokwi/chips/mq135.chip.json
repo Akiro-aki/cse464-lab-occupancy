@@ -1,0 +1,8 @@
+{
+  "name": "MQ-135 + divider",
+  "author": "CSE464 team",
+  "pins": ["AOUT", "VCC", "GND"],
+  "controls": [
+    { "id": "ppm", "label": "Air-quality index (ppm CO2-equivalent)", "type": "range", "min": 100, "max": 5000, "step": 10 }
+  ]
+}

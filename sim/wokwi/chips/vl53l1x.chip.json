@@ -1,0 +1,10 @@
+{
+  "name": "VL53L1X",
+  "author": "CSE464 team",
+  "pins": ["VIN", "GND", "SCL", "SDA", "XSHUT", "GPIO1"],
+  "controls": [
+    { "id": "distA", "label": "Zone A distance (ROI centre < 199, outside) mm", "type": "range", "min": 0, "max": 4000, "step": 10 },
+    { "id": "distB", "label": "Zone B distance (ROI centre > 199, inside) mm", "type": "range", "min": 0, "max": 4000, "step": 10 },
+    { "id": "fault", "label": "Fault: 0 = OK, 1 = invalid readings, 2 = I2C dead", "type": "range", "min": 0, "max": 2, "step": 1 }
+  ]
+}

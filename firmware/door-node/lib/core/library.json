@@ -1,0 +1,7 @@
+{
+  "name": "core",
+  "version": "1.0.0",
+  "description": "Hardware-free logic for the door node (counting, rules, buffering, air-quality math). Unit-tested on the host with `pio test -e native`.",
+  "frameworks": "*",
+  "platforms": "*"
+}

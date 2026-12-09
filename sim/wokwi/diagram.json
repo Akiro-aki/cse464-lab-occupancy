@@ -1,0 +1,381 @@
+{
+  "version": 1,
+  "author": "CSE464 team",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "board-esp32-devkit-c-v4",
+      "id": "esp",
+      "top": 0,
+      "left": 0,
+      "attrs": {}
+    },
+    {
+      "type": "chip-vl53l1x",
+      "id": "tof",
+      "top": -182,
+      "left": 216,
+      "attrs": {}
+    },
+    {
+      "type": "chip-bme280",
+      "id": "bme",
+      "top": -67,
+      "left": 216,
+      "attrs": {}
+    },
+    {
+      "type": "chip-mq135",
+      "id": "mq",
+      "top": 29,
+      "left": -250,
+      "attrs": {
+        "rlKohm": "1.0",
+        "r0Kohm": "20.0",
+        "voltScale": "1.0"
+      }
+    },
+    {
+      "type": "wokwi-pir-motion-sensor",
+      "id": "pir",
+      "top": 140,
+      "left": -290,
+      "attrs": {
+        "delayTime": "3",
+        "inhibitTime": "1.2"
+      }
+    },
+    {
+      "type": "wokwi-led-ring",
+      "id": "ring",
+      "top": 96,
+      "left": 230,
+      "attrs": {
+        "pixels": "16"
+      }
+    },
+    {
+      "type": "wokwi-buzzer",
+      "id": "bz",
+      "top": 300,
+      "left": -170,
+      "attrs": {
+        "volume": "0.2"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "buzled",
+      "top": 300,
+      "left": -70,
+      "attrs": {
+        "color": "orange",
+        "label": "BUZZER"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r1",
+      "top": 380,
+      "left": -80,
+      "rotate": 90,
+      "attrs": {
+        "value": "220"
+      }
+    },
+    {
+      "type": "wokwi-relay-module",
+      "id": "relay",
+      "top": 330,
+      "left": 140,
+      "attrs": {
+        "transistor": "npn"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "fanled",
+      "top": 300,
+      "left": 360,
+      "attrs": {
+        "color": "blue",
+        "label": "FAN"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r2",
+      "top": 380,
+      "left": 350,
+      "rotate": 90,
+      "attrs": {
+        "value": "220"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btnIn",
+      "top": -200,
+      "left": -300,
+      "attrs": {
+        "color": "green",
+        "label": "ENTER (sim)",
+        "key": "1",
+        "bounce": "0"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btnOut",
+      "top": -200,
+      "left": -190,
+      "attrs": {
+        "color": "red",
+        "label": "EXIT (sim)",
+        "key": "2",
+        "bounce": "0"
+      }
+    },
+    {
+      "type": "wokwi-slide-potentiometer",
+      "id": "capSlider",
+      "top": -110,
+      "left": -330,
+      "attrs": {
+        "travelLength": "30",
+        "label": "CAPACITY (sim)"
+      }
+    }
+  ],
+  "connections": [
+    [
+      "esp:TX",
+      "$serialMonitor:RX",
+      "",
+      []
+    ],
+    [
+      "esp:RX",
+      "$serialMonitor:TX",
+      "",
+      []
+    ],
+    [
+      "esp:21",
+      "tof:SDA",
+      "blue",
+      []
+    ],
+    [
+      "esp:22",
+      "tof:SCL",
+      "gold",
+      []
+    ],
+    [
+      "esp:21",
+      "bme:SDA",
+      "blue",
+      []
+    ],
+    [
+      "esp:22",
+      "bme:SCL",
+      "gold",
+      []
+    ],
+    [
+      "esp:3V3",
+      "tof:VIN",
+      "red",
+      []
+    ],
+    [
+      "esp:3V3",
+      "bme:VCC",
+      "red",
+      []
+    ],
+    [
+      "esp:GND.2",
+      "tof:GND",
+      "black",
+      []
+    ],
+    [
+      "esp:GND.2",
+      "bme:GND",
+      "black",
+      []
+    ],
+    [
+      "mq:AOUT",
+      "esp:34",
+      "orange",
+      []
+    ],
+    [
+      "mq:VCC",
+      "esp:5V",
+      "red",
+      []
+    ],
+    [
+      "mq:GND",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "pir:OUT",
+      "esp:27",
+      "purple",
+      []
+    ],
+    [
+      "pir:VCC",
+      "esp:5V",
+      "red",
+      []
+    ],
+    [
+      "pir:GND",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "ring:DIN",
+      "esp:18",
+      "green",
+      []
+    ],
+    [
+      "ring:VCC",
+      "esp:5V",
+      "red",
+      []
+    ],
+    [
+      "ring:GND",
+      "esp:GND.3",
+      "black",
+      []
+    ],
+    [
+      "bz:2",
+      "esp:25",
+      "orange",
+      []
+    ],
+    [
+      "bz:1",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "buzled:A",
+      "esp:25",
+      "orange",
+      []
+    ],
+    [
+      "buzled:C",
+      "r1:1",
+      "black",
+      []
+    ],
+    [
+      "r1:2",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "relay:IN",
+      "esp:26",
+      "violet",
+      []
+    ],
+    [
+      "relay:VCC",
+      "esp:5V",
+      "red",
+      []
+    ],
+    [
+      "relay:GND",
+      "esp:GND.3",
+      "black",
+      []
+    ],
+    [
+      "relay:COM",
+      "esp:5V",
+      "red",
+      []
+    ],
+    [
+      "relay:NO",
+      "fanled:A",
+      "blue",
+      []
+    ],
+    [
+      "fanled:C",
+      "r2:1",
+      "black",
+      []
+    ],
+    [
+      "r2:2",
+      "esp:GND.3",
+      "black",
+      []
+    ],
+    [
+      "btnIn:1.l",
+      "esp:32",
+      "green",
+      []
+    ],
+    [
+      "btnIn:2.l",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "btnOut:1.l",
+      "esp:33",
+      "red",
+      []
+    ],
+    [
+      "btnOut:2.l",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "capSlider:SIG",
+      "esp:35",
+      "orange",
+      []
+    ],
+    [
+      "capSlider:VCC",
+      "esp:3V3",
+      "red",
+      []
+    ],
+    [
+      "capSlider:GND",
+      "esp:GND.1",
+      "black",
+      []
+    ]
+  ],
+  "dependencies": {}
+}

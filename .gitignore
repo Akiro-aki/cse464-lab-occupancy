@@ -1,0 +1,39 @@
+# --- Secrets: never commit ---
+secrets.h
+**/include/secrets.h
+backend/.env
+backend/mosquitto/config/passwd
+backend/mosquitto/certs/
+certs/out/
+*.key
+*.pem
+*.p12
+*.srl
+
+# --- Build output / tooling ---
+.pio/
+.pioenvs/
+.piolibdeps/
+.vscode/.browse*
+.vscode/c_cpp_properties.json
+.vscode/launch.json
+.venv/
+__pycache__/
+*.pyc
+
+# --- Docker data volumes (runtime state, may contain tokens) ---
+backend/data/
+
+# --- Raw measurement logs (keep processed figures in docs/figures) ---
+tools/logs/
+*.log
+
+.DS_Store
+
+# --- Wokwi simulation: generated files (the .chip.wasm binaries ARE committed) ---
+sim/wokwi/wokwi.toml
+sim/wokwi/web/
+sim/wokwi/chips/wokwi-api.h
+
+# --- Course handout: instructor's document, not ours to publish ---
+CSE464_CourseProject.pdf
