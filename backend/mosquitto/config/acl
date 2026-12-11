@@ -1,0 +1,33 @@
+# Mosquitto access control list (plan §9). Anything not granted here is denied.
+# 'read' = may subscribe/receive, 'write' = may publish. '+' matches one topic level, '#' the rest.
+
+# --- The lab 301 door node: may only publish its OWN data and only receive its OWN commands. ---
+# A stolen node password therefore can't fake another lab or send commands.
+user lab301-node
+topic write cse464/eng2/lab301/door/event
+topic write cse464/eng2/lab301/occupancy
+topic write cse464/eng2/lab301/env
+topic write cse464/eng2/lab301/node/status
+topic write cse464/eng2/lab301/actuator/state
+topic read  cse464/eng2/lab301/cmd/#
+
+# --- The simulated node (tools/fake_node.py). Its own building/lab id keeps synthetic data apart. ---
+user sim-node
+topic write cse464/sim/+/door/event
+topic write cse464/sim/+/occupancy
+topic write cse464/sim/+/env
+topic write cse464/sim/+/node/status
+topic write cse464/sim/+/actuator/state
+topic read  cse464/sim/+/cmd/#
+
+# --- Node-RED: reads everything, and is the ONLY user that may send commands to nodes. ---
+user nodered
+topic read  cse464/#
+topic write cse464/+/+/cmd/#
+
+# --- Student web app: read-only, and only the public status topics (no door events, no commands). ---
+# This password is visible in the page's JavaScript on purpose; this ACL is what keeps it harmless.
+user student
+topic read cse464/+/+/occupancy
+topic read cse464/+/+/env
+topic read cse464/+/+/node/status

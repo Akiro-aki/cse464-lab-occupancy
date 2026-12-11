@@ -37,3 +37,16 @@ sim/wokwi/chips/wokwi-api.h
 
 # --- Course handout: instructor's document, not ours to publish ---
 CSE464_CourseProject.pdf
+
+# --- Back end: generated or runtime files (flows.json, flows_cred.json and settings.js ARE committed;
+#     flows_cred.json holds only ${ENV} references, never real passwords) ---
+backend/student-app/config.js
+backend/nodered/.config*
+backend/nodered/.flows*.backup
+# Node-RED editor login sessions (access tokens): never commit
+backend/nodered/.sessions.json
+backend/nodered/package.json
+backend/nodered/package-lock.json
+backend/nodered/node_modules/
+backend/nodered/lib/
+backend/nodered/context/

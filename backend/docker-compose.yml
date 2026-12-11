@@ -1,0 +1,127 @@
+# Back-end stack (plan §8). Start:  ./setup.sh  (once)  then  docker compose up -d --build
+# Every password comes from backend/.env (git-ignored, made by setup.sh). Image tags are pinned so the
+# stack that worked in rehearsal is exactly the one that runs on demo day.
+#
+# Ports published on the laptop:
+#   8883  MQTT over TLS     door node            (R9: the encrypted hop)
+#   9001  MQTT WebSockets   student web app      (read-only user, public data only; plan §8.5, §9)
+#   8090  HTTP              student web app page (STUDENT_APP_PORT in .env; 8080 clashes with Steam)
+#   1880  HTTP              Node-RED editor (admin login) + staff dashboard at /dashboard (staff login)
+#   3000  HTTP              Grafana (admin login)
+#   8086  HTTP              InfluxDB UI, bound to 127.0.0.1 only: nobody on the lab network needs it
+# Plain MQTT 1883 is NOT published: only Node-RED uses it, inside the Docker network.
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2.0.23
+    restart: unless-stopped
+    # Our entrypoint builds the password file from .env, then starts the normal broker.
+    entrypoint: ["/bin/sh", "/mosquitto/config/entrypoint.sh"]
+    environment:
+      MQTT_PASS_NODE: ${MQTT_PASS_NODE:?run ./setup.sh first}
+      MQTT_PASS_SIM: ${MQTT_PASS_SIM:?run ./setup.sh first}
+      MQTT_PASS_NODERED: ${MQTT_PASS_NODERED:?run ./setup.sh first}
+      MQTT_PASS_STUDENT: ${MQTT_PASS_STUDENT:?run ./setup.sh first}
+    ports:
+      - "8883:8883"
+      - "9001:9001"
+    volumes:
+      - ./mosquitto/config:/mosquitto/config:ro
+      - ./mosquitto/certs:/mosquitto/certs:ro
+      - mosquitto-data:/mosquitto/data   # retained messages survive a broker restart
+
+  influxdb:
+    image: influxdb:2.10.3-alpine
+    restart: unless-stopped
+    # First start only: creates the org, bucket and admin token from .env. Later starts reuse the influxdb-data volume.
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: ${INFLUX_ADMIN_USER:?run ./setup.sh first}
+      DOCKER_INFLUXDB_INIT_PASSWORD: ${INFLUX_ADMIN_PASSWORD:?run ./setup.sh first}
+      DOCKER_INFLUXDB_INIT_ORG: ${INFLUX_ORG}
+      DOCKER_INFLUXDB_INIT_BUCKET: ${INFLUX_BUCKET}
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: ${INFLUX_TOKEN:?run ./setup.sh first}
+    ports:
+      - "127.0.0.1:8086:8086"
+    volumes:
+      - influxdb-data:/var/lib/influxdb2
+    healthcheck:
+      test: ["CMD", "influx", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  nodered:
+    build: ./nodered
+    restart: unless-stopped
+    # Run as the owner of backend/nodered so Node-RED can write there (setup.sh fills these in).
+    user: "${NODERED_UID:-1000}:${NODERED_GID:-1000}"
+    environment:
+      TZ: ${TZ}
+      NODERED_ADMIN_USER: ${NODERED_ADMIN_USER}
+      NODERED_ADMIN_PASSWORD: ${NODERED_ADMIN_PASSWORD:?run ./setup.sh first}
+      DASHBOARD_USER: ${DASHBOARD_USER}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:?run ./setup.sh first}
+      MQTT_PASS_NODERED: ${MQTT_PASS_NODERED}
+      INFLUX_URL: http://influxdb:8086
+      INFLUX_ORG: ${INFLUX_ORG}
+      INFLUX_BUCKET: ${INFLUX_BUCKET}
+      INFLUX_TOKEN: ${INFLUX_TOKEN}
+      # Rule thresholds (plan §8.3). Keep in step with FAN_HOT_C / FAN_HOT_OFF_C / SIGN_AMBER_FRACTION
+      # in firmware/door-node/include/config.h: the node uses the same numbers for its offline fallback.
+      FAN_HOT_C: "28.0"
+      FAN_HOT_OFF_C: "27.0"
+      BUSY_FRACTION: "0.8"
+      OFFLINE_ALERT_S: "120"
+      # Which lab the staff dashboard shows. Set DASHBOARD_LAB=sim/sim01 in .env to watch tools/fake_node.py.
+      DASHBOARD_LAB: ${DASHBOARD_LAB:-eng2/lab301}
+    ports:
+      - "1880:1880"
+    volumes:
+      # Our settings.js, flows.json and flows_cred.json live here (committed); runtime files are git-ignored.
+      - ./nodered:/data
+    depends_on:
+      mosquitto:
+        condition: service_started
+      influxdb:
+        condition: service_healthy
+
+  grafana:
+    image: grafana/grafana:13.3.3
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?run ./setup.sh first}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      # Read by grafana/provisioning/datasources/influxdb.yml
+      INFLUX_ORG: ${INFLUX_ORG}
+      INFLUX_BUCKET: ${INFLUX_BUCKET}
+      INFLUX_TOKEN: ${INFLUX_TOKEN}
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      influxdb:
+        condition: service_healthy
+
+  student-app:
+    # Plain web server for the static student page. It needs no config of its own: nginx serves
+    # /usr/share/nginx/html by default. The page then talks to Mosquitto on 9001 by itself.
+    image: nginx:1.30.9-alpine
+    restart: unless-stopped
+    ports:
+      - "${STUDENT_APP_PORT:-8090}:80"
+    volumes:
+      - ./student-app:/usr/share/nginx/html:ro
+
+# Named volumes (not bind mounts) for runtime data: Docker creates them with the right owner for each
+# container, so there are no "permission denied" surprises. Wipe everything with: docker compose down -v
+volumes:
+  mosquitto-data:
+  influxdb-data:
+  grafana-data:

@@ -20,7 +20,7 @@ Each of the four handout layers lives in one part of the repo:
 | Perception | `firmware/` |
 | Network | Wi-Fi + MQTT/TLS in `firmware/door-node` and `backend/mosquitto` |
 | Data | `backend/` (Mosquitto, Node-RED, InfluxDB) |
-| Application | Node-RED dashboard + Grafana |
+| Application | Node-RED staff dashboard + Grafana + student web app (`backend/student-app/`) |
 
 **Likely questions**
 - *Why does counting run on the node and not the server?* It must keep working when Wi-Fi drops, and the door sign must react within ~1 s. The server only sees the result.
@@ -115,6 +115,37 @@ One PlatformIO env per part: `build_src_filter = +<name/>` compiles only that fo
 - **`lib/core/DoorCounter.*` (done early, used by `lab_demo`).** The plan §6.3 state machine as a plain class: `update(rawA, rawB, nowMs)` once per zone pair returns `ENTER`, `EXIT` or `NONE`. It debounces each zone (2 occupied samples in a row), follows A → A+B → B → clear (or the mirror), allows stepping back, and gives up into `WAIT_CLEAR` after 3 s in one state. It has no Arduino code, so `test/test_core/test_door_counter.cpp` runs it on the laptop (`pio test -e native`) with scripted walks: in, out, two in a row, turning back, stepping back halfway, hesitating, one noisy sample, standing in the doorway, both zones at once.
 - *Likely question: why is time passed in instead of calling `millis()`?* So the tests can fake time and check the 3 s timeout in microseconds, and so the class stays Arduino-free.
 
-## 6. Back end _(Phase 3)_: owner **Back end & dashboard**
+## 6. Back end (`backend/`, `certs/`, `tools/fake_node.py`): owner **Back end & dashboard** (+ **Network & security** for Mosquitto and certs)
+
+The back end only sees the MQTT contract (plan §7.2), never the sensor, so it doesn't care which counting sensor wins. `count`/`capacity` are optional; `status` is always there.
+
+| File | What it does, and why |
+|---|---|
+| `docker-compose.yml` | Starts Mosquitto, InfluxDB, Node-RED, Grafana and nginx with pinned image tags. Passwords come from `.env` via `${VAR}`; `:?` stops compose with "run ./setup.sh first" if one is missing. Named volumes hold runtime data, so there are no bind-mount permission problems. |
+| `setup.sh`, `.env.example` | `setup.sh` copies the template and replaces each `CHANGE_ME_RUN_SETUP` with its own `openssl rand -hex 12` value (hex: no characters that need escaping anywhere). It never overwrites an existing `.env`, because the node's password is flashed into `secrets.h`. It also writes `student-app/config.js`. |
+| `certs/make_certs.sh` | Makes our own CA once, then a server certificate whose SAN lists the laptop's hostnames/IPs. The ESP32 and `fake_node.py` check the broker against this CA and SAN. Re-running keeps the CA, so flashed nodes stay valid. |
+| `mosquitto/config/mosquitto.conf` | Three listeners: 8883 TLS (door node, the R9 hop), 1883 plain (Node-RED only; not published by compose), 9001 WebSockets (student app). `allow_anonymous false`, `persistence true` (retained messages survive restarts). |
+| `mosquitto/config/acl` | Least privilege: each node writes only its own lab's topics and reads only its own `cmd/#`; only `nodered` may write `cmd/#`; `student` may only read occupancy/env/status. |
+| `mosquitto/config/entrypoint.sh` | Builds the hashed password file from `.env` at each start (`mosquitto_passwd`) and makes a private copy of the ACL (`umask 077`, owned by `mosquitto`, mode 0700; Mosquitto warns about, and future versions refuse, files others can read), then `exec`s the broker. |
+| `nodered/Dockerfile` | Official Node-RED image + Dashboard 2.0 and the InfluxDB node at pinned versions. |
+| `nodered/settings.js` | Editor login and staff-dashboard login, checked against env passwords with a constant-time compare. `dashboard.middleware` guards the dashboard pages and `dashboard.ioMiddleware` its socket.io channel (button presses). Node-RED's own `httpNodeMiddleware` only covers "http in" nodes, which a live test caught: with only that, the dashboard opened without a password. `credentialSecret: false` because `flows_cred.json` only holds `${ENV}` references. |
+| `nodered/flows.json` | Tab **1 Ingest**: `cse464/#` → *check message* (contract, ranges, `ts` in ms, duplicate `seq` within 60 s) → *to InfluxDB point* (measurement + `[fields, tags]`, adds `occupied` 0/1 so history works with any sensor) → InfluxDB. Tab **2 Rules**: *ventilation rule* (on > 28 °C AND busy, off < 27 °C OR not busy; `isBusy()` is the only "busy" definition; Auto/On/Off mode; the node's fan reports correct the rule's belief but never trigger a command, and reports within 5 s of our own command are ignored as out of date) and *offline alert* (2 min). Tab **3 Staff dashboard**: live values, gauges, fan mode, capacity, reset, alert pop-up. |
+| `tests/test_flows.js` | Runs the real function-node code from `flows.json` with a fake `node`/`flow`/`env`: `node backend/tests/test_flows.js`. |
+| `grafana/` | Provisioned datasource (token from env) and the "Lab occupancy: history" dashboard (occupancy, temperature + people + fan, air vs. people, busy hours). |
+| `student-app/` | See below. |
+| `tools/fake_node.py` | A simulated node (SYNTHETIC data, topics `cse464/sim/sim01/…`): random walk in/out, env drift, LWT, obeys `cmd/*`, acts out the node's buzzer rule (BEEP + `"buzzer": true` for ~0.9 s when someone enters an already-full lab). `--manual` lets you type `i`/`o`/a count instead of the random walk (keyboard read in a thread, so env readings keep flowing; works on Windows too), `--presence-only` acts like a PIR-only node, `--hot` triggers the fan rule, `--dry-run` needs no broker. |
+
+**Student web app (`backend/student-app/`, plan §8.5).** `index.html` loads `vendor/mqtt.min.js` (the mqtt.js browser build, vendored so it works without internet), then `config.js`, then `app.js`. `app.js` connects to `ws://<host>:9001` as `student`, subscribes with `+` wildcards, and keeps a `labs` object keyed by `building/lab`. Each message updates that object and re-draws the lab's card. `describeOccupancy()` turns the occupancy message into words (it handles both count and presence-only payloads), and `describeAir()` turns the index into Good/Fair/Poor. `warningFor()` explains stale data (node offline, asleep, or no env for 60 s). Cards are built with `createElement` + `textContent`, never `innerHTML`.
+
+**Likely questions**
+- *Why is the student password in the page's JavaScript? Isn't that a leak?* It is public on purpose. The broker's ACL lets `student` only read three public topic patterns, so knowing the password lets you see what the page shows anyway, and nothing more. Security comes from the ACL, not from hiding the password.
+- *Why plain `ws://` and not `wss://`?* Phones reject a certificate signed by our own CA unless each student installs it. The data is public and read-only; the hop that carries real control traffic (the node, 8883) is TLS, which is what R9 asks for. `wss://` with a public certificate is future work.
+- *Why does the page talk MQTT directly instead of asking Node-RED?* It gets live pushes (no polling), retained messages give the current state instantly, and it is one less moving part. The trade-off is that history would need extra topics; students only need "now".
+- *What happens if the counting sensor becomes a PIR?* The node sends `{"status":"occupied"}` with no count. Ingest accepts it, `isBusy()` treats "occupied" as busy, the student card says "In use / Someone is in the lab", and the staff dashboard says "no count". Try it: `tools/fake_node.py --presence-only`.
+- *How are duplicates handled?* QoS 1 can deliver a door event twice. The ingest node drops a `seq` it already saw for that lab in the last 60 s (not longer, because `seq` restarts when the node reboots).
+- *Why is `env` retained now?* So a student page opened between readings shows comfort data straight away. It is still QoS 0: losing one reading doesn't matter.
+- *Why does the rule ignore fan reports for 5 s after a command?* The node may send a report (fan off) just before our "on" command reaches it. Believing that stale report made the rule send "on" a second time; the live test showed every command doubled.
+- *Why both a Node-RED dashboard and Grafana?* Node-RED can send commands (capacity, reset, fan), and Grafana is better at history queries. Staff use both; students use the student app.
+
 ## 7. Certificates, TLS proof, deep sleep, power meter _(Phase 4)_: owners **Network & security**, **Energy**
 ## 8. Evaluation tools and figures _(Phase 5)_: owner **Energy, evaluation, integration**

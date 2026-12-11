@@ -1,0 +1,9 @@
+# Load every dashboard JSON in /etc/grafana/dashboards (backend/grafana/dashboards in the repo).
+apiVersion: 1
+providers:
+  - name: lab
+    folder: Lab occupancy
+    type: file
+    allowUiUpdates: true
+    options:
+      path: /etc/grafana/dashboards

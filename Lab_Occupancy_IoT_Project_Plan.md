@@ -95,7 +95,8 @@ flowchart LR
   end
 
   subgraph App["Application layer"]
-    DASH["Grafana / Node-RED dashboard<br/>live + history"]
+    DASH["Grafana / Node-RED dashboard<br/>live + history (staff, login)"]
+    STU["Student web app<br/>live status, no login"]
     ALERT["Telegram alert (optional)"]
     CMD["Commands:<br/>capacity, reset, fan override"]
   end
@@ -105,6 +106,7 @@ flowchart LR
   BROKER <--> NR
   NR --> DB
   DB --> DASH
+  BROKER -- "MQTT over WebSockets :9001<br/>read-only 'student' user" --> STU
   NR --> ALERT
   CMD --> NR
 ```
@@ -335,16 +337,21 @@ Base: `cse464/<building>/<labId>/...` (example: `cse464/eng2/lab301/...`)
 | Topic | Direction | QoS | Retain | Payload example |
 |---|---|---|---|---|
 | `…/door/event` | node → broker | 1 | no | `{"seq":1042,"dir":"in","count":17,"ts":1764680123456}` |
-| `…/occupancy` | node → broker | 1 | **yes** | `{"count":17,"capacity":25,"status":"available","ts":1764680123456}` |
-| `…/env` | node → broker | 0 | no | `{"t":26.4,"rh":48.2,"p":1009.1,"aq_ppm":810,"aq_raw":1630,"ts":…}` |
+| `…/occupancy` | node → broker | 1 | **yes** | `{"count":17,"capacity":25,"status":"available","ts":1764680123456}`; presence-only sensor: `{"status":"occupied","ts":…}` |
+| `…/env` | node → broker | 0 | **yes** | `{"t":26.4,"rh":48.2,"p":1009.1,"aq_ppm":810,"aq_raw":1630,"ts":…}` |
 | `…/node/status` | node → broker | 1 | **yes** (LWT) | `{"state":"online","fw":"1.2.0","rssi":-61,"uptime":3600}`; the last will publishes `{"state":"offline"}`; before deep sleep the node publishes `{"state":"sleep"}` (a clean disconnect does not fire the last will) |
 | `…/actuator/state` | node → broker | 1 | yes | `{"fan":true,"sign":"red","buzzer":false}` |
 | `…/cmd/capacity` | dashboard → node | 1 | yes | `{"capacity":30}` |
 | `…/cmd/reset` | dashboard → node | 1 | no | `{"count":0}` |
 | `…/cmd/fan` | back end → node | 1 | no | `{"fan":"on","source":"rule:hot_busy"}`, `{"fan":"off","source":"rule:hot_busy"}` or `{"fan":"auto"}` (auto = node applies the §8.3 temperature + occupancy rule itself) |
 
+**Message contract (sensor-agnostic, 2026-12-11).** The counting sensor is still undecided (§4.6), so the back end and the student app depend only on these rules, never on the sensor:
+- `occupancy.status` is always present: `available` / `almost_full` / `full` with a counting sensor, or `occupied` / `vacant` with a presence-only sensor (e.g. a PIR).
+- `count` and `capacity` are **optional**. Consumers show them only when present. On the back end, "busy" is decided in exactly one place, the `isBusy()` function in the Node-RED ventilation rule; in the student app, `describeOccupancy()` in `app.js` decides what is shown.
+- Node-RED checks every message against this contract (required fields, ranges, `ts` in ms) and logs and drops anything else (§8.3).
+
 Design choices to explain in the report:
-- **Retained** occupancy/status, so a dashboard that just opened shows the current state instantly.
+- **Retained** occupancy, env and status, so a dashboard or student page that just opened shows the current state instantly. (`env` became retained on 2026-12-11 for the student app; it is still QoS 0.)
 - **Last will and testament (LWT)**, so the dashboard knows when the node goes offline.
 - **QoS 1** for events and commands (at-least-once delivery). Duplicates are filtered with `seq`. **QoS 0** for periodic telemetry, where losing one sample doesn't matter.
 - **Sequence numbers** make packet loss measurable (§11).
@@ -363,35 +370,17 @@ Design choices to explain in the report:
 | **Node-RED** | Subscribes to `cse464/#`, validates JSON, writes to InfluxDB, runs rules, sends commands and alerts, hosts a phone-friendly dashboard (Dashboard 2.0) |
 | **InfluxDB 2.x** | Time-series storage for events, occupancy and environment |
 | **Grafana** | History dashboards (busy hours, air quality vs. occupancy) |
+| **nginx** | Serves the static student web app (§8.5); the page then talks to Mosquitto itself |
 
 **Cloud alternative** (if nobody can run Docker reliably): HiveMQ Cloud free tier as the TLS broker + Node-RED, or ThingsBoard Cloud for broker + DB + dashboard + rules in one place.
 
-### 8.2 Example `docker-compose.yml`
+### 8.2 `docker-compose.yml`
 
-```yaml
-services:
-  mosquitto:
-    image: eclipse-mosquitto:2
-    ports: ["8883:8883"]
-    volumes:
-      - ./mosquitto/config:/mosquitto/config
-      - ./mosquitto/certs:/mosquitto/certs
-      - ./mosquitto/data:/mosquitto/data
-  influxdb:
-    image: influxdb:2
-    ports: ["8086:8086"]
-    volumes: ["./influx:/var/lib/influxdb2"]
-  nodered:
-    image: nodered/node-red:latest
-    ports: ["1880:1880"]
-    volumes: ["./nodered:/data"]
-    depends_on: [mosquitto, influxdb]
-  grafana:
-    image: grafana/grafana:latest
-    ports: ["3000:3000"]
-    volumes: ["./grafana:/var/lib/grafana"]
-    depends_on: [influxdb]
-```
+The real file is **[backend/docker-compose.yml](backend/docker-compose.yml)** (setup steps in the README, §4). Main points:
+- Image tags are pinned (Mosquitto 2.0.23, InfluxDB 2.10.3, Node-RED 4.1.18, Grafana 13.3.3, nginx 1.30.9), so the stack from rehearsal is the one on demo day.
+- Every password comes from `backend/.env`, which `backend/setup.sh` fills with random values (no defaults anywhere). Mosquitto builds its password file from it at every start.
+- Published ports: 8883 (MQTT/TLS, door node), 9001 (MQTT over WebSockets, student app), 8090 (student page; `STUDENT_APP_PORT` in `.env`, because 8080 is often taken, e.g. by Steam), 1880 (Node-RED editor + staff dashboard), 3000 (Grafana); InfluxDB 8086 on 127.0.0.1 only. Plain MQTT 1883 is reachable only inside the Docker network (Node-RED).
+- Runtime data lives in named Docker volumes, so retained messages and history survive restarts.
 
 ### 8.3 Back-end rules (Node-RED)
 
@@ -410,8 +399,22 @@ services:
 4. Fan state + manual override button (sends `cmd/fan`)
 5. Capacity input + reset button (send `cmd/capacity`, `cmd/reset`)
 6. Occupancy over today (line chart)
-7. **Busy-hours heatmap** (day of week × hour) from stored history
+7. **Busy hours** from stored history: share of time in use for each hour of the day over the last 7 days (Grafana bar chart; simpler than the day × hour heatmap first planned, and it uses the `occupied` field, so it works with any counting sensor)
 8. Temperature and occupancy with the fan state overlaid (shows that the fan rule works); air quality vs. occupancy as a second panel
+
+Items 1–5 are the Node-RED staff dashboard (`/dashboard`, staff login); items 6–8 are the Grafana dashboard "Lab occupancy: history". The staff dashboard shows the lab named in `DASHBOARD_LAB` (default `eng2/lab301`).
+
+### 8.5 Student web app (added 2026-12-11)
+
+Answers the student question from §1 ("Is lab X free right now?") with no login, on any phone on the lab network.
+
+| | |
+|---|---|
+| **What it shows** | One card per lab: Free / Almost full / Full (or Empty / In use with a presence-only sensor), **how many students are inside** (when the sensor can count), temperature, humidity and an air-quality word (Good < 1000, Fair 1000–2000, Poor > 2000 on the approximate MQ-135 index; bands from the German Environment Agency's indoor-CO₂ guidance). It also warns when the door node is offline or asleep, or the data is stale. |
+| **How it works** | Plain HTML/CSS/JS (`backend/student-app/`, no framework, no build step) served by nginx on port 8090. The page connects **straight to Mosquitto over WebSockets** (port 9001) with the mqtt.js library and subscribes to `cse464/+/+/occupancy`, `…/env` and `…/node/status`. Retained messages fill the page at once; a new lab appears automatically. |
+| **Security** | It logs in as the `student` MQTT user, whose password is in the page's JavaScript **on purpose**: the Mosquitto ACL lets `student` only *read* those three topic patterns (no door events, no commands). Everything is rendered with `textContent`, so a message can't inject HTML. See §9. |
+| **Sensor change** | Only `describeOccupancy()` in `app.js` knows what the sensor can measure. |
+
 
 ---
 
@@ -421,7 +424,9 @@ services:
 |---|---|
 | Eavesdropping on the lab network | **MQTT over TLS 1.2 on port 8883**; the ESP32 uses `WiFiClientSecure` with the CA certificate embedded and verifies the broker's certificate |
 | Fake device publishing false counts | Per-device username/password; Mosquitto **ACL**: the node can only write to its own `…/lab301/#` topics and read `…/cmd/#` |
-| Unauthorized commands | Only the Node-RED user can publish to `…/cmd/#`; the dashboard is behind a login |
+| Unauthorized commands | Only the Node-RED user can publish to `…/cmd/#`; the staff dashboard is behind a login. That login also covers the dashboard's socket.io channel (`settings.js` `ioMiddleware`), which Node-RED's HTTP login alone would not cover |
+| Student web app | Read-only `student` MQTT user (ACL: read `occupancy`, `env`, `node/status` only). Its password is public by design: it ships in the page's JavaScript |
+| Plain WebSockets (port 9001) | The student data is public and read-only, so we use plain `ws://`: phones would reject our self-signed CA on `wss://`. The node hop (8883) is TLS, which meets R9. `wss://` with a publicly trusted certificate is future work. At most 200 WebSocket connections |
 | Default credentials | All defaults changed (Mosquitto, Node-RED admin, Grafana admin, InfluxDB); none hard-coded in the public repo (use a `secrets.h` that is git-ignored) |
 | Replay / duplicates | `seq` + `ts` checked by the back end |
 | Privacy | No camera, no identities. The ToF sensor only sees distance, so data is anonymous by design. Explain this in the report. |
@@ -528,7 +533,7 @@ The demo is in **Week 13** lab sessions, and **late submissions are not allowed*
 |---|---|---|---|
 | **1 — Approve & order** | Approval + parts in hand | Pitch the idea to the instructor (1 page: problem, R1–R10 table, BOM). **Order the VL53L1X first** (fall back to 2× VL53L0X). Order everything else from Makers/Electra. Create the Git repo. Install PlatformIO, Docker. Each member does a "hello world" in their area (blink, local Mosquitto, etc.) | Approval received; parts ordered; repo created |
 | **2 — Bring-up** | Every part works on its own | Read each sensor and print values in physical units; drive ring/buzzer/relay; ToF two-zone ROI test; Mosquitto + Node-RED + InfluxDB running in Docker; ESP32 publishes to MQTT (plain 1883 for now) | Each sensor/actuator shows the correct output; data appears in InfluxDB |
-| **3 — Integration & closed loop** | End-to-end system | FreeRTOS task structure; counting state machine; local FULL rule; back-end ventilation rule + downlink commands; dashboard v1 (live count, status, gauges, buttons); door mount prototype | Walk through the door → dashboard updates; bad air → fan turns on from a back-end command |
+| **3 — Integration & closed loop** | End-to-end system | FreeRTOS task structure; counting state machine; local FULL rule; back-end ventilation rule + downlink commands; dashboard v1 (live count, status, gauges, buttons); student web app (§8.5); door mount prototype | Walk through the door → dashboard updates; bad air → fan turns on from a back-end command |
 | **4 — Security, energy, robustness** | R9 + R10 + reliability | Generate CA/certs; switch to TLS 8883 + ACLs + passwords; Wireshark proof; INA219 power meter; deep sleep + PIR wake; offline buffering + reconnect; calibration runs (ToF threshold, MQ-135 R₀) | All of R1–R10 working at the same time; energy CSV logged |
 | **5 — Evaluate, write, rehearse** | Grade-ready | 50-crossing accuracy test; latency + packet loss; air-quality loop test; plots; write the IEEE 6–8 page report (everyone writes their section); test **on the real lab Wi-Fi**; full demo rehearsal ×2 with timed Q&A practice | Report submitted; demo runs end-to-end in under 10 min three times in a row |
 
@@ -541,7 +546,7 @@ The demo is in **Week 13** lab sessions, and **late submissions are not allowed*
 | Time | What happens | Who |
 |---|---|---|
 | 0:00–1:00 | Problem + architecture slide (your version of Figure 1) | Member 5 |
-| 1:00–3:00 | Walk in/out of the mock door. Count changes on the ring and the dashboard (on the projector + a phone). Show the latency number. | Members 1, 2 |
+| 1:00–3:00 | Walk in/out of the mock door. Count changes on the ring, the staff dashboard (projector) and the student web app (phone, §8.5). Show the latency number. | Members 1, 2 |
 | 3:00–4:00 | Set capacity to 3 from the dashboard (downlink). Fourth person enters → red + buzzer. | Member 4 |
 | 4:00–5:30 | With 3 of 3 inside (lab over 80% full), warm the BME280 past 28 °C (hand or hair dryer from a distance) → back-end rule → fan ON, logged on the dashboard. One person walks out → fan OFF | Member 4 |
 | 5:30–6:30 | Security: show the Wireshark TLS capture + ACL rejection of a fake client | Member 3 |
@@ -579,7 +584,7 @@ IEEE conference format, 6–8 pages:
 | 3. Hardware | §4, §5, §6.6 | Wiring diagram, mounting photo, calibration plot |
 | 4. Firmware | §6 | Task diagram, crossing state machine |
 | 5. Communication | §7 | Wireless trade-off table, topic table, message examples |
-| 6. Back end | §8 | Dashboard screenshots, Node-RED flow |
+| 6. Back end | §8 | Dashboard screenshots, Node-RED flow, student web app screenshot (phone) |
 | 7. Security | §9 | Wireshark screenshot, ACL excerpt |
 | 8. Energy | §10 | Current-vs-time trace, duty-cycle table, battery-life calculation |
 | 9. Evaluation | §11 | Accuracy chart, latency CDF, packet-loss table |

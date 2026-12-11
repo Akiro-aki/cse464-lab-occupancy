@@ -1,0 +1,17 @@
+# Grafana datasource, created automatically at start-up (no clicking in the UI).
+# $INFLUX_* come from the container environment (docker-compose.yml -> backend/.env), so no token is
+# written into this file.
+apiVersion: 1
+datasources:
+  - name: InfluxDB
+    uid: influxdb-lab
+    type: influxdb
+    access: proxy
+    url: http://influxdb:8086
+    isDefault: true
+    jsonData:
+      version: Flux
+      organization: $INFLUX_ORG
+      defaultBucket: $INFLUX_BUCKET
+    secureJsonData:
+      token: $INFLUX_TOKEN

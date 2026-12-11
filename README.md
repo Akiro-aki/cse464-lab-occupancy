@@ -11,10 +11,10 @@ The full design is in **[Lab_Occupancy_IoT_Project_Plan.md](Lab_Occupancy_IoT_Pr
 | `firmware/bringup/` | One tiny test sketch per sensor/actuator (PlatformIO envs) |
 | `firmware/door-node/` | Main firmware. `include/config.h` holds every pin, calibration constant and threshold |
 | `firmware/power-meter/` | Second board: INA219 → CSV over serial (R10) |
-| `backend/` | Docker Compose: Mosquitto (TLS), InfluxDB 2, Node-RED, Grafana |
+| `backend/` | Docker Compose: Mosquitto (TLS + WebSockets), InfluxDB 2, Node-RED, Grafana, and the student web app (`backend/student-app/`) |
 | `certs/` | OpenSSL scripts for our own CA and server certificate (output is git-ignored) |
-| `tools/` | Python: MQTT simulator, latency / packet-loss / accuracy / energy analysis |
-| `docs/` | Wiring notes, security proof steps, report figures |
+| `tools/` | Python: `fake_node.py` (simulated door node); later latency / packet-loss / accuracy / energy analysis |
+| `docs/` | Wiring notes, back-end setup and operation guide (`backend-guide.md`), security proof steps, report figures |
 | `sim/wokwi/` | Wokwi simulation of the whole node (VS Code or wokwi.com), with custom chips for the ToF, BME280 and MQ-135 |
 
 ## 1. One-time setup
@@ -73,7 +73,47 @@ python sim/wokwi/wokwi_tool.py select tof_two_zone --build   # then F1 -> Wokwi:
 _Phase 2: build/flash instructions are added here when the firmware lands._
 
 ## 4. Back end
-_Phase 3: Docker Compose stack and simulator instructions._
+Mosquitto (TLS + WebSockets), InfluxDB 2, Node-RED (ingest, rules, staff dashboard), Grafana and the student web app, all in Docker (plan §8). The back end only depends on the MQTT contract (plan §7.2), not on which counting sensor the node uses.
+
+**Full step-by-step guide (any OS, first-time setup, operating, demo day, troubleshooting): [docs/backend-guide.md](docs/backend-guide.md).** The short version follows.
+
+**First time on a laptop** (use the laptop's own IP, e.g. from `ip -4 addr`):
+```bash
+cd backend
+./setup.sh 192.168.10.5                          # random passwords into .env (git-ignored) + student-app/config.js
+../certs/make_certs.sh localhost 192.168.10.5    # our CA + broker certificate (certs/out/, git-ignored)
+docker compose up -d --build
+docker compose ps                                # all five services "running"
+```
+If the laptop's IP changes: re-run `./setup.sh <new IP>` and `../certs/make_certs.sh localhost <new IP>` (the CA is kept), then `docker compose restart mosquitto`.
+
+| Open | What | Login (values in `backend/.env`) |
+|---|---|---|
+| `http://<IP>:8090` | **Student web app**: is the lab free, students inside, comfort (plan §8.5) | none |
+| `http://<IP>:1880/dashboard` | Staff dashboard: live values, fan mode, capacity, reset | `DASHBOARD_USER` / `DASHBOARD_PASSWORD` |
+| `http://localhost:1880` | Node-RED editor (flows) | `NODERED_ADMIN_USER` / `NODERED_ADMIN_PASSWORD` |
+| `http://localhost:3000` | Grafana "Lab occupancy: history" | `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` |
+| `http://localhost:8086` | InfluxDB UI (this laptop only) | `INFLUX_ADMIN_USER` / `INFLUX_ADMIN_PASSWORD` |
+
+**No door node yet? Run the simulated one** (SYNTHETIC data under `cse464/sim/sim01/…`, marked "SIMULATED" in the app; never use it for report figures):
+```bash
+# from the repo root
+MQTT_PASS_SIM=$(grep '^MQTT_PASS_SIM=' backend/.env | cut -d= -f2) .venv/bin/python tools/fake_node.py
+#   --manual               YOU move people: type i (in), o (out), i 3, a number like 12 (jump), h, q
+#                          (walk into an already-full lab and it prints BEEP BEEP BEEP, like the real buzzer rule)
+#   --presence-only        behave like a PIR-only node (occupied/vacant, no count)
+#   --hot --capacity 3     warm and small: the ventilation rule sends cmd/fan on
+#   --dry-run              print the payloads, no broker needed
+```
+To see the simulated lab on the staff dashboard, add `DASHBOARD_LAB=sim/sim01` to `backend/.env` and run `docker compose up -d nodered`.
+
+**Checks:**
+```bash
+node backend/tests/test_flows.js                 # rules + validation logic, no Docker needed
+cd backend && docker compose config -q           # compose file is valid
+docker compose logs -f nodered                   # rejected messages and sent commands are logged here
+```
+Ctrl+C on `fake_node.py` drops the connection like a power cut: after ~20 s the broker publishes the last will, and the student card shows "offline".
 
 ## 5. Security and energy
 _Phase 4: certificates, TLS proof, power meter._

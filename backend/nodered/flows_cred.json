@@ -1,0 +1,9 @@
+{
+  "broker": {
+    "user": "nodered",
+    "password": "${MQTT_PASS_NODERED}"
+  },
+  "influx": {
+    "token": "${INFLUX_TOKEN}"
+  }
+}
