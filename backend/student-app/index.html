@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Is the lab free?</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Is the lab free?</h1>
+    <!-- Connection to the broker: updated by app.js (connecting / live / reconnecting). -->
+    <p id="connection" class="conn conn-wait">Connecting…</p>
+  </header>
+
+  <main>
+    <!-- app.js adds one card per lab here, as soon as that lab's first message arrives. -->
+    <div id="labs"></div>
+    <p id="empty" class="hint">Waiting for lab data…</p>
+  </main>
+
+  <footer>
+    <p>Live data from the door sensor at each lab. No cameras, no names: the sensor only counts.</p>
+    <p>Air quality is an approximate index from a gas sensor, not a certified CO₂ reading.</p>
+  </footer>
+
+  <!-- Order matters: the MQTT library, then our settings, then our code that uses both. -->
+  <script src="vendor/mqtt.min.js"></script>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

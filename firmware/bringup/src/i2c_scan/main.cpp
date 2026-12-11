@@ -5,7 +5,6 @@
 
 static const char* guessName(uint8_t addr) {
   switch (addr) {
-    case 0x29: return "VL53L1X / VL53L0X (ToF)";
     case 0x76: case 0x77: return "BME280 / BMP280";
     case 0x40: case 0x41: case 0x44: case 0x45: return "INA219 (power meter)";
     default: return "unknown";

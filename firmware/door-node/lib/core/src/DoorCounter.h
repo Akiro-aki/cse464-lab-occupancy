@@ -1,5 +1,7 @@
-// People-counting state machine for the two-zone ToF sensor (plan §6.3).
-// Pure C++ (no Arduino) so it can be unit-tested on the laptop with `pio test -e native`.
+// People-counting state machine for two door sensors, one after the other (plan §6.3).
+// We use two PIRs (zone A = outside PIR, zone B = inside PIR), but the class only sees two "zone
+// occupied" flags, so any pair of sensors works. Pure C++ (no Arduino) so it can be unit-tested on the
+// laptop with `pio test -e native`.
 //
 // Zone A is the outside half of the doorway, zone B the inside half. Walking in covers
 // A, then A+B, then B, then nothing; walking out is the mirror. Feed it one sample per zone pair
@@ -30,7 +32,7 @@ class DoorCounter {
   // timeoutMs: give up on a crossing that stays in one state longer than this.
   DoorCounter(uint8_t debounceSamples, uint32_t timeoutMs);
 
-  // rawA / rawB: is the zone occupied in this sample (distance below the threshold, valid status)?
+  // rawA / rawB: is the zone occupied in this sample (that PIR's output is HIGH)?
   Event update(bool rawA, bool rawB, uint32_t nowMs);
 
   State state() const { return state_; }

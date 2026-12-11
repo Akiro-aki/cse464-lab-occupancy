@@ -2,7 +2,7 @@
 // (or `python sim/wokwi/wokwi_tool.py test-chips`).
 //
 // Loads each compiled .chip.wasm with a fake Wokwi runtime, then drives it with the same I2C
-// transactions the real drivers send (SparkFun VL53L1X / Adafruit BME280). The BME280 readings are decoded
+// transactions the real driver sends (Adafruit BME280). The BME280 readings are decoded
 // with the Adafruit library's own integer formulas, so a pass means the real library will read back
 // the slider values. This is NOT a test of Wokwi itself; that still has to be checked in the simulator.
 import { readFileSync } from "node:fs";
@@ -81,58 +81,6 @@ async function loadChip(name, attrOverrides = {}) {
   const fireTimer = (t = 0) => call(sim.timers[t].callback, sim.timers[t].user);
   const setAttr = (name, value) => { sim.attrs[sim.attrByName[name]].value = value; };
   return { sim, bus, fireTimer, setAttr };
-}
-
-// ---------- VL53L1X (driver: 16-bit register address, big-endian words) ----------
-async function testVl53l1x() {
-  console.log("VL53L1X");
-  const { sim, bus, fireTimer, setAttr } = await loadChip("vl53l1x", { noise: 0 });
-  const wr = (reg, ...data) => bus.write([reg >> 8, reg & 0xff, ...data]);
-  const rd = (reg, n) => { bus.write([reg >> 8, reg & 0xff]); return bus.read(n); };
-  const word = (reg) => { const b = rd(reg, 2); return (b[0] << 8) | b[1]; };
-  const dataReady = () => (rd(0x0031, 1)[0] & 1) === (((rd(0x0030, 1)[0] & 0x10) >> 4) ? 0 : 1);
-  const measure = () => { fireTimer(); return { mm: word(0x0096), status: rd(0x0089, 1)[0] }; };
-
-  check("answers at 0x29", sim.i2c.address === 0x29);
-  check("model ID 0xEACC (SparkFun checkID)", word(0x010f) === 0xeacc, word(0x010f).toString(16));
-  check("boot state non-zero", rd(0x00e5, 1)[0] !== 0);
-
-  wr(0x0030, 0x01);  // value from ST's default config: active-high interrupt
-  wr(0x0086, 0x01);  // clear interrupt
-  check("not ready before ranging", !dataReady());
-  wr(0x0087, 0x40);  // start ranging
-  check("timer started at 33 ms period", sim.timers[0].running && sim.timers[0].micros === 33000, `${sim.timers[0].micros} us`);
-
-  let m = measure();
-  check("data ready after a period", dataReady());
-  check("full view (centre 199) reads the floor, 2100 mm, status 9", m.mm === 2100 && m.status === 9, JSON.stringify(m));
-  wr(0x0086, 0x01);
-  check("clear interrupt -> not ready", !dataReady());
-
-  setAttr("distA", 700);
-  wr(0x0080, (15 << 4) | 7);  // 8 wide x 16 tall
-  wr(0x007f, 167);
-  check("ROI centre 167 -> zone A (700)", measure().mm === 700);
-  wr(0x007f, 231);
-  check("ROI centre 231 -> zone B (2100)", measure().mm === 2100);
-  wr(0x007f, 199);
-  check("centre 199 -> nearer zone (700)", measure().mm === 700);
-
-  const offset = (-10 * 4) & 0xffff;  // SetOffset(-10) writes -40 as 16-bit
-  wr(0x001e, offset >> 8, offset & 0xff);
-  check("offset -10 mm applied", measure().mm === 690);
-  wr(0x001e, 0, 0);
-
-  setAttr("distA", 4000);
-  wr(0x007f, 167);  // look at zone A only (full view would see zone B's 2100 mm)
-  check("nothing in range -> raw status 4 (signal fail)", measure().status === 4);
-  setAttr("fault", 1);
-  check("fault 1 -> raw status 6 (sigma fail)", measure().status === 6);
-  setAttr("fault", 2);
-  check("fault 2 -> NACK (sensor dead)", bus.write([0x01, 0x0f]) === false);
-  setAttr("fault", 0);
-  wr(0x0087, 0x00);
-  check("stop ranging stops the timer", !sim.timers[0].running);
 }
 
 // ---------- BME280, decoded with Adafruit's integer code ----------
@@ -231,7 +179,6 @@ async function testMq135() {
   check("timer re-reads slider every 100 ms", sim.timers[0].running && sim.timers[0].micros === 100000);
 }
 
-await testVl53l1x();
 await testBme280();
 await testMq135();
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall chip checks passed");

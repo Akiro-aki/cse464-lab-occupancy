@@ -16,10 +16,10 @@ so **reliability beats features**.
   `{"fan":"off"}` and `{"state":"sleep"}` payloads, timeout on every non-IDLE counter state.
 
 ## Layout
-- `firmware/bringup/`: one PlatformIO env per sensor or actuator (`pio run -e tof_two_zone -t upload`)
+- `firmware/bringup/`: one PlatformIO env per sensor or actuator (`pio run -e pir -t upload`)
 - `firmware/door-node/`: main firmware. `lib/core/` is pure C++ (no Arduino) and unit-tested with `pio test -e native`
 - `firmware/power-meter/`: INA219 to CSV
-- `sim/wokwi/`: Wokwi simulation (`diagram.json`, custom chips for VL53L1X/BME280/MQ-135, `wokwi_tool.py`). Keep `diagram.json` in step with plan §5
+- `sim/wokwi/`: Wokwi simulation (`diagram.json`, custom chips for BME280/MQ-135, two PIRs at the door, `wokwi_tool.py`). Keep `diagram.json` in step with plan §5
 - `backend/`: Docker Compose stack; `certs/`: OpenSSL scripts; `tools/`: Python (uses `.venv`); `docs/`: notes and figures
 
 ## Hard rules

@@ -11,13 +11,6 @@
       "attrs": {}
     },
     {
-      "type": "chip-vl53l1x",
-      "id": "tof",
-      "top": -182,
-      "left": 216,
-      "attrs": {}
-    },
-    {
       "type": "chip-bme280",
       "id": "bme",
       "top": -67,
@@ -37,7 +30,17 @@
     },
     {
       "type": "wokwi-pir-motion-sensor",
-      "id": "pir",
+      "id": "pirA",
+      "top": 140,
+      "left": -400,
+      "attrs": {
+        "delayTime": "3",
+        "inhibitTime": "1.2"
+      }
+    },
+    {
+      "type": "wokwi-pir-motion-sensor",
+      "id": "pirB",
       "top": 140,
       "left": -290,
       "attrs": {
@@ -162,18 +165,6 @@
     ],
     [
       "esp:21",
-      "tof:SDA",
-      "blue",
-      []
-    ],
-    [
-      "esp:22",
-      "tof:SCL",
-      "gold",
-      []
-    ],
-    [
-      "esp:21",
       "bme:SDA",
       "blue",
       []
@@ -186,20 +177,8 @@
     ],
     [
       "esp:3V3",
-      "tof:VIN",
-      "red",
-      []
-    ],
-    [
-      "esp:3V3",
       "bme:VCC",
       "red",
-      []
-    ],
-    [
-      "esp:GND.2",
-      "tof:GND",
-      "black",
       []
     ],
     [
@@ -227,19 +206,19 @@
       []
     ],
     [
-      "pir:OUT",
+      "pirA:OUT",
       "esp:27",
       "purple",
       []
     ],
     [
-      "pir:VCC",
+      "pirA:VCC",
       "esp:5V",
       "red",
       []
     ],
     [
-      "pir:GND",
+      "pirA:GND",
       "esp:GND.1",
       "black",
       []
@@ -372,6 +351,24 @@
     ],
     [
       "capSlider:GND",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "pirB:OUT",
+      "esp:13",
+      "violet",
+      []
+    ],
+    [
+      "pirB:VCC",
+      "esp:5V",
+      "red",
+      []
+    ],
+    [
+      "pirB:GND",
       "esp:GND.1",
       "black",
       []
