@@ -49,14 +49,14 @@
 
 | Req | How this project meets it | Evidence for the demo/report |
 |---|---|---|
-| **R1 Sensing** | VL53L1X time-of-flight sensor (**I2C**, mm); BME280 (**I2C**, °C / %RH / hPa); MQ-135 gas sensor (**analog/ADC**, converted to an approximate ppm index); PIR (digital presence) | Calibration section: ToF threshold for the door height, MQ-135 R₀ baseline, BME280 vs. reference thermometer |
+| **R1 Sensing** | BME280 (**I2C**, °C / %RH / hPa); MQ-135 gas sensor (**analog/ADC**, converted to an approximate ppm index); two PIR HC-SR501 at the door (digital, one after the other, for counting) | Calibration section: MQ-135 R₀ baseline, BME280 vs. reference thermometer, measured PIR hold time and walk test |
 | **R2 Actuation** | WS2812 LED ring (status sign), buzzer, relay → 5 V ventilation fan, all driven by system logic | Live demo |
 | **R3 Firmware** | FreeRTOS tasks on the ESP32 (counting, environment, network, UI), with queues and a crossing state machine | Task diagram + state diagram |
 | **R4 Wireless** | Wi-Fi 802.11n to the broker, justified with a range / data-rate / power table vs. BLE and LoRa | Section 7.1 |
 | **R5 Protocol** | MQTT with a documented topic tree, JSON payloads, QoS, retained messages and a last-will message | Section 7.2 |
 | **R6 Back end** | Mosquitto + Node-RED + InfluxDB on a laptop or Raspberry Pi (Docker) | Screenshots |
 | **R7 Dashboard** | Grafana / Node-RED Dashboard: live count, status, air quality, history, busy-hours chart | Screenshots + live |
-| **R8 Closed loop** | (a) count ≥ capacity → red sign + buzzer on the next entry; (b) hot and crowded (t > 28 °C and count > 80% of capacity) → back-end rule sends fan ON; (c) no motion for 10 min → reset count | Live demo of all three |
+| **R8 Closed loop** | (a) count ≥ capacity → red sign + buzzer on the next entry; (b) hot and crowded (by default t > 28 °C and count > 80% of capacity; staff can change both from the dashboard, 0% = temperature only) → back-end rule sends fan ON. *(c) "no motion for 10 min → reset count" was dropped on 2026-12-11: the door PIRs can't see people sitting inside. A nightly reset at 23:00 (§8.3) replaces it.* | Live demo of both |
 | **R9 Security** | MQTT over **TLS (port 8883)**, own CA, per-device credentials + ACLs, no default passwords | Wireshark capture showing encrypted traffic |
 | **R10 Energy** | INA219 measurement of active, idle and deep-sleep current; duty-cycle model; battery-life estimate | Section 10 table + calculation |
 
@@ -67,18 +67,16 @@
 ```mermaid
 flowchart LR
   subgraph Perception["Perception layer (door node)"]
-    TOF["VL53L1X ToF<br/>I2C · 2 zones"]
+    PIR["2× PIR HC-SR501<br/>GPIO · door zones A/B · wake-up"]
     BME["BME280<br/>I2C · T/RH/P"]
     MQ["MQ-135<br/>ADC · air quality"]
-    PIR["PIR HC-SR501<br/>GPIO · wake-up"]
     MCU["ESP32<br/>FreeRTOS firmware"]
     LED["WS2812 ring<br/>status sign"]
     BUZ["Buzzer"]
     RLY["Relay → 5 V fan"]
-    TOF --> MCU
+    PIR --> MCU
     BME --> MCU
     MQ --> MCU
-    PIR --> MCU
     MCU --> LED
     MCU --> BUZ
     MCU --> RLY
@@ -122,18 +120,18 @@ flowchart LR
 
 ### 4.1 Core parts (one door node)
 
-Prices are in EGP as listed on 2 Dec 2026. "OOS" means the product page showed out of stock or sold out when checked.
+Prices are in EGP as listed on 2 Dec 2026, **re-checked on 11 Dec 2026** where possible (Electra product pages; Makers through search results, because its site refused the automated check). Changes found on 11 Dec are marked "(11 Dec)". "OOS" means the product page showed out of stock or sold out when checked.
 
 | # | Part | Qty | Role | Makers Electronics | Electra Store |
 |---|---|---|---|---|---|
-| 1 | **ESP32 dev board, 30-pin (WROOM-32)** | 1 (+1 spare recommended) | MCU, Wi-Fi | [ESP32 30-Pin CP2102 — 280](https://makerselectronics.com/product/esp32-development-board/) | [ESP32 30-pin Micro-USB — 320](https://electra.store/products/esp32-development-board-wifi-and-bluetooth-30-pin-micro-usb) |
-| 2 | **VL53L1X time-of-flight sensor** (I2C, up to 4 m) | 1 | People counting at the door | [TOF VL53L0/1XV2 — 375, in stock](https://makerselectronics.com/product/tof-vl53l0-1xv2-time-of-flight-laser/) ⚠️ choose the **L1X** variant · [TOF400C VL53L1X — OOS](https://makerselectronics.com/product/tof400c-vl53l1x-laser-ranging-sensor-time-of-flight-tof-with-filter-ranging-up-to-4m/) | [VL53L1X — 275, OOS](https://electra.store/products/vl53l1x-time-of-flight-sensor) |
+| 1 | **ESP32 dev board, 30-pin (WROOM-32)** | 1 (+1 spare recommended) | MCU, Wi-Fi | [ESP32 30-Pin CP2102 — 325 (11 Dec; was 280)](https://makerselectronics.com/esp32-boards-egypt/) | [ESP32 30-pin Micro-USB — 320, in stock (11 Dec)](https://electra.store/products/esp32-development-board-wifi-and-bluetooth-30-pin-micro-usb) |
+| 2 | *(was: VL53L1X time-of-flight sensor. Replaced on 2026-12-11 by a second PIR, row 5)* | 0 | — | — | — |
 | 3 | **MQ-135 air-quality sensor** (analog) | 1 | Air-quality index for monitoring and the dashboard; it is the analog (ADC) sensor that handout Figure 1 requires. Not used by the fan rule | [MQ-135 — 75, OOS](https://makerselectronics.com/product/mq-135-air-quality-gas-sensor-module/) | [MQ-135 — 85](https://electra.store/product/mq-135-air-quality-sensor-module/) |
-| 4 | **BME280** (I2C, T/RH/P) | 1 | Room temperature (fan rule), humidity, MQ-135 compensation | [HW-611 BME280 — 285](https://makerselectronics.com/product/hw-611-bme280-i2c-pressure-humidity-temperature-sensor-module/) | [SHILLEHTEK BME280 — 275](https://electra.store/products/shillehtek-bme280-barometric-pressure-temperature-sensor) |
-| 5 | **PIR HC-SR501** | 1 | Presence / wake from deep sleep / auto-reset | [SR501 PIR — 45](https://makerselectronics.com/product/pir-sensor-sr501) | [HC-SR501 — 60, in stock](https://electra.store/products/pir-motion-sensor-module-hc-sr501) |
+| 4 | **BME280** (I2C, T/RH/P) | 1 | Room temperature (fan rule), humidity, MQ-135 compensation | [HW-611 BME280 — 285, in stock (11 Dec)](https://makerselectronics.com/product/hw-611-bme280-i2c-pressure-humidity-temperature-sensor-module/) | [SHILLEHTEK BME280 — 275, OOS (11 Dec)](https://electra.store/products/shillehtek-bme280-barometric-pressure-temperature-sensor) |
+| 5 | **PIR HC-SR501** | 2 (+1 spare recommended) | People counting at the door: A outside, B inside, one after the other (§6.3); wake from deep sleep | [SR501 PIR — 50 (11 Dec; was 45)](https://makerselectronics.com/product/pir-sensor-sr501) | [HC-SR501 — 60, in stock](https://electra.store/products/pir-motion-sensor-module-hc-sr501) |
 | 6 | **WS2812 16-LED ring** | 1 | Door status sign | [WS2812 Round 16 LED — 85](https://makerselectronics.com/product/ws2812-5050-rgb-led-driver-module-round-board-16-led/) | Not found (use Makers, or Makers' [4×4 square board — 70](https://makerselectronics.com/product/ws2812-5050-rgb-led-driver-module-square-board-16-led/)) |
 | 7 | **Active buzzer 3–24 V** | 1 | Audible "lab full" warning | [SFM-27 95 dB — 22](https://makerselectronics.com/product/sfm-27-piezo-buzzer-alarm-3-24vdc-95db-30x15mm/) | [95 dB buzzer 3–24 V](https://electra.store/products/95db-buzzer-alarm-3-24v) · [5 V magnetic buzzer — 8](https://electra.store/products/magnetic-buzzer-5v-12mm-2-pin) |
-| 8 | **1-channel relay module** | 1 | Switches the fan | [RM1V 5/12/24 V — 50, in stock](https://makerselectronics.com/product/rm1v-relay-module-1-ch-5v-12v-24v/) · [1-ch 5 V active low — 30](https://makerselectronics.com/product/relay-module-1-channel-5v-active-low/) | [1-ch 5 V 10 A low-level — 30, in stock](https://electra.store/products/relay-module-5v-10a-1channel-low-level-trigger) |
+| 8 | **1-channel relay module** | 1 | Switches the fan | [RM1V 5/12/24 V — 50, in stock](https://makerselectronics.com/product/rm1v-relay-module-1-ch-5v-12v-24v/) · [1-ch 5 V active low — 30](https://makerselectronics.com/product/relay-module-1-channel-5v-active-low/) | [1-ch 5 V 10 A low-level — 40, in stock (11 Dec; was 30)](https://electra.store/products/relay-module-5v-10a-1channel-low-level-trigger) |
 | 9 | **5 V DC fan 50×50 mm** | 1 | Ventilation actuator | [DC Fan 5V 0.2A 50×50](https://makerselectronics.com/product/dc-fan-5v-5x5cm) | [Fan 5V 5×5 cm — 75](https://electra.store/products/fan-5v-5x5cm-2) · [fan category](https://electra.store/categories/fan) |
 | 10 | **INA219 current sensor** (I2C) | 1 | R10 energy measurement | [INA219 — 110, in stock](https://makerselectronics.com/product/ina219-dc-current-measurement-sensor/) | [INA219 — 110, OOS (category)](https://electra.store/categories/current-sensors) |
 | 11 | **Breadboard 830** | 2 | Prototyping | [830 split rails — 35](https://makerselectronics.com/product/breadboard-830-point-splitted-power/) | [Breadboard GL-12 830](https://electra.store/products/breadboard-gl-12) |
@@ -155,7 +153,7 @@ Prices are in EGP as listed on 2 Dec 2026. "OOS" means the product page showed o
 - 1000 µF / 10 V electrolytic capacitor across the WS2812 5 V supply
 - **Voltage divider for MQ-135 analog output:** 10 kΩ + 20 kΩ (scales 0–5 V down to about 0–3.3 V for the ESP32 ADC)
 - 5 V / 2 A USB power adapter + USB cable
-- Small project box or cardboard/3D-printed bracket to mount the ToF sensor above the door
+- Two short tubes (about 5 cm of PVC pipe or rolled black card) or card blinders, to narrow each PIR's view to its own half of the doorway, plus tape or a small bracket to mount them on the door frame
 
 ### 4.4 Optional
 
@@ -164,31 +162,30 @@ Prices are in EGP as listed on 2 Dec 2026. "OOS" means the product page showed o
 
 ### 4.5 Total cost
 
-Prices in EGP as listed on 2 Dec 2026. "Pick" is the recommended store for each item: the cheaper one that was in stock, unless a cheaper part has a technical drawback (noted). Items marked *est.* had no price shown on the page, so the figure is an estimate.
+Prices in EGP as listed on 2 Dec 2026, updated with the 11 Dec re-check (§4.1). "Pick" is the recommended store for each item: the cheaper one that was in stock, unless a cheaper part has a technical drawback (noted). Items marked *est.* had no price shown on the page, so the figure is an estimate.
 
 | # | Item | Qty | Makers | Electra | Pick | Line total |
 |---|---|---|---|---|---|---|
-| 1 | ESP32 30-pin dev board | 1 | 280 | 320 | Makers | 280 |
-| 2 | VL53L1X ToF sensor | 1 | 375 (in stock) | 275 (OOS) | Makers | 375 |
+| 1 | ESP32 30-pin dev board | 1 | 325 | 320 | Electra | 320 |
 | 3 | MQ-135 air-quality sensor | 1 | 75 (OOS) | 85 | Electra | 85 |
-| 4 | BME280 | 1 | 285 | 275 | Electra | 275 |
-| 5 | PIR HC-SR501 | 1 | 45 | 60 | Makers | 45 |
+| 4 | BME280 | 1 | 285 | 275 (OOS) | Makers | 285 |
+| 5 | PIR HC-SR501 (door zones A and B) | 2 | 50 | 60 | Makers | 100 |
 | 6 | WS2812 16-LED ring | 1 | 85 | — | Makers | 85 |
 | 7 | Buzzer (SFM-27, 95 dB) | 1 | 22 | 8 (small 5 V buzzer, quieter) | Makers | 22 |
-| 8 | Relay module (RM1V, works reliably with 3.3 V logic) | 1 | 50 | 30 (low-level trigger, see §5 note) | Makers | 50 |
+| 8 | Relay module (RM1V, works reliably with 3.3 V logic) | 1 | 50 | 40 (low-level trigger, see §5 note) | Makers | 50 |
 | 9 | 5 V fan 50×50 mm | 1 | *est.* ~75 | 75 (OOS) | Either | 75 |
 | 10 | INA219 current sensor | 1 | 110 | 110 (OOS) | Makers | 110 |
 | 11 | Breadboard 830 | 2 | 35 | *est.* | Makers | 70 |
 | 12 | Jumper wires (65-pc kit + ~40 M-F/F-F at 0.75) | 1 set | 40 + 30 | 55 (kit) | Makers | 70 |
 | 13 | Small parts (transistor, resistors, 1000 µF cap) | — | *est.* | *est.* | Either | ~40 |
-| | **Subtotal: door node** | | | | | **1,582** |
+| | **Subtotal: door node** | | | | | **1,312** |
 | 14 | 18650 Li-ion cell | 1 | *est.* | *est.* | Either | ~120 |
 | 15 | TP4056 Type-C + 5 V boost module | 1 | OOS | 110 | Electra | 110 |
 | 16 | 18650 holder | 1 | — | 11 | Electra | 11 |
 | | **Subtotal: battery / energy test** | | | | | **~241** |
-| | **TOTAL (recommended build)** | | | | | **≈ 1,823 EGP** |
+| | **TOTAL (recommended build)** | | | | | **≈ 1,553 EGP** |
 
-**Per person:** ≈ 365 EGP for a team of 5, ≈ 456 EGP for a team of 4.
+**Per person:** ≈ 311 EGP for a team of 5, ≈ 388 EGP for a team of 4. (Recalculated on 2026-12-11: the VL53L1X, 375, was replaced by a second PIR; then the 11 Dec price check raised the ESP32 pick to 320, the BME280 to 285 (Electra out of stock) and the PIR to 50.)
 
 **Not included:** delivery fees (both stores deliver across Egypt; Electra showed free shipping over 3,000 EGP), a 5 V/2 A USB adapter and cable (most teams already have one), and the optional spare ESP32 (+280) or Raspberry Pi (not recommended, see §4.4).
 
@@ -196,19 +193,20 @@ Prices in EGP as listed on 2 Dec 2026. "Pick" is the recommended store for each 
 
 | Change | Saving | Trade-off |
 |---|---|---|
-| Drop the BME280 | −275 | R1 is still met (VL53L1X on I2C + MQ-135 analog), but you lose temperature/humidity compensation and comfort data |
-| Electra relay instead of RM1V | −20 | May need an NPN transistor to switch reliably from 3.3 V |
+| Electra relay instead of RM1V | −10 | May need an NPN transistor to switch reliably from 3.3 V |
 | Small 5 V buzzer instead of SFM-27 | −14 | Quieter |
 | One breadboard instead of two | −35 | Tighter layout |
-| Electra VL53L1X if it comes back in stock | −100 | — |
 | Skip the battery parts; power from USB and *calculate* battery life from the measured current | −241 | Weaker energy section, though R10 only requires measured current + an estimate |
-| **Budget build (all of the above except the last)** | **≈ 1,380 EGP** | ≈ 276 EGP each for 5 people |
+| **Budget build (all of the above except the last)** | **≈ 1,494 EGP** | ≈ 299 EGP each for 5 people |
+
+**Do not drop the BME280.** Since the ToF was replaced by PIRs, the BME280 is the only sensor on a digital bus (I2C), which R1 and handout Figure 1 require.
 
 ### 4.6 Important notes about the parts
 
 - **No true CO₂ sensor at either store.** I couldn't find an NDIR CO₂ module (MH-Z19, SCD40/41) at Makers or Electra. The MQ-135 is a cheap metal-oxide sensor that reacts to CO₂ and other gases. Treat its output as an **approximate air-quality index**, and say so honestly in the report. If you want real CO₂ ppm, an MH-Z19C (UART) or SCD40 (I2C) has to be ordered from abroad, which takes weeks. Not worth it for this deadline.
-- **VL53L1X stock is the biggest risk.** Order it **first, today.** If you can't get one: buy **two VL53L0X** sensors (2 m range is enough, since you only measure from the door frame to heads ~0.3–0.8 m below). Put them side by side across the doorway and give them different I2C addresses using the XSHUT pins. The counting logic stays the same.
-- **Counting sensor still undecided (10 Dec 2026).** The Makers 375 EGP "VL53L0/1XV2" board appears to be a VL53L0X (its specs and datasheet are for the L0X), and a bare VL53L1X is out of stock at both Electra and Makers. The candidate replacement is **2× HC-SR04 ultrasonic** sensors ([Makers, 40 EGP each](https://makerselectronics.com/product/hc-sr04-ultrasonic-sensor-detector/)), one above each zone, fired one after the other so they don't hear each other. `DoorCounter::update(bool rawA, bool rawB, …)` only takes two "zone occupied" flags, so the counting core and its tests stay the same whichever sensor is chosen. Only the sensor-read code, pins in `config.h`, the bring-up env and the Wokwi diagram would change. Decide before ordering.
+- **Counting sensor decided (11 Dec 2026): two PIRs, one after the other.** A bare VL53L1X was out of stock at both stores (the Makers "VL53L0/1XV2" board appears to be a VL53L0X), so the team chose two HC-SR501 PIRs: A watches the outside half of the doorway, B the inside half. Walking in triggers A, then B. `DoorCounter::update(bool rawA, bool rawB, …)` only takes two "zone occupied" flags, so the counting core is unchanged.
+- **What a PIR can and can't do.** A PIR senses *moving* warm bodies, not distance. After the last motion its OUT pin stays HIGH for the hold time (about 3 s at the pot's minimum on the HC-SR501), then it ignores motion for about 2.5 s. So: (1) two people walking close together merge into one crossing, and the counter manages about **one person every ~6 s**; (2) someone standing still in the doorway may go unseen; (3) the door PIRs can't see people sitting in the room, so the old "no motion → count = 0" rule (R8c) was dropped. These are limitations to report honestly (§11, §15).
+- **HC-SR501 settings.** Jumper on **H** (repeat trigger: OUT stays HIGH while there is motion), time pot fully anticlockwise (shortest hold), sensitivity low (with the tube, it only needs to see across the door). Each module needs ~60 s to settle after power-up. Its OUT pin is 3.3 V, so it connects straight to the ESP32.
 - **MQ-135 output is 0–5 V, but the ESP32 ADC is 3.3 V max.** Always use the voltage divider.
 - **The MQ-135 heater draws ~150 mA continuously** and needs a long preheat (the Makers listing says ≥ 24 h burn-in for best accuracy). It dominates the energy budget. That's fine: it gives you a real trade-off to discuss in the energy section (§10).
 
@@ -218,12 +216,13 @@ Prices in EGP as listed on 2 Dec 2026. "Pick" is the recommended store for each 
 
 | ESP32 pin | Connects to | Notes |
 |---|---|---|
-| 3V3 | VL53L1X VIN, BME280 VIN | 3.3 V logic sensors |
-| VIN / 5V | 5 V rail (USB adapter or boost module) | Feeds the board |
+| 3V3 | BME280 VIN | 3.3 V logic sensor |
+| VIN / 5V | 5 V rail (USB adapter or boost module) | Feeds the board, and both PIRs' VCC (HC-SR501 needs 4.5–20 V) |
 | GND | Common ground for **everything** | Most "random" bugs are missing grounds |
-| GPIO 21 (SDA) | VL53L1X SDA, BME280 SDA | Shared I2C bus (VL53L1X 0x29, BME280 0x76/0x77) |
-| GPIO 22 (SCL) | VL53L1X SCL, BME280 SCL | 100–400 kHz |
-| GPIO 27 | PIR OUT | **RTC-capable pin**, so it can wake the ESP32 from deep sleep (ext0) |
+| GPIO 21 (SDA) | BME280 SDA | I2C bus (BME280 0x76/0x77) |
+| GPIO 22 (SCL) | BME280 SCL | 100–400 kHz |
+| GPIO 27 | PIR **A** OUT (outside half of the doorway) | **RTC-capable pin**, so it can wake the ESP32 from deep sleep |
+| GPIO 13 | PIR **B** OUT (inside half of the doorway) | RTC-capable too. Either PIR wakes the chip (ext1, "any high"). Not a strapping pin |
 | GPIO 34 | MQ-135 AO **through 10k/20k divider** | ADC1 input-only pin. **Don't use ADC2 pins; they don't work while Wi-Fi is on.** |
 | GPIO 18 | WS2812 DIN via 330 Ω | Ring powered from 5 V; 1000 µF capacitor across 5 V/GND |
 | GPIO 25 | NPN base via 1 kΩ → buzzer low side | Buzzer + to 5 V |
@@ -234,7 +233,7 @@ Prices in EGP as listed on 2 Dec 2026. "Pick" is the recommended store for each 
 
 **Relay trigger gotcha:** many cheap 5 V "low-level trigger" relay modules don't fully switch OFF with a 3.3 V HIGH from the ESP32. Pick the RM1V or a module with a high/low trigger jumper, or drive the IN pin through an NPN transistor.
 
-**Mounting the ToF sensor:** above the door frame, pointing straight down, at the centre of the doorway. With a door height of ~2.1 m, a person's head passes at ~0.3–0.8 m from the sensor, and the floor reads ~2.1 m. That difference is what you detect.
+**Mounting the two PIRs:** on the side of the door frame at about 1 m height, looking straight across the doorway, about 30–40 cm apart: A on the corridor side, B on the lab side. Put each one inside a short tube (or between card blinders), so it only sees a narrow strip of its own half and not the corridor, the room or the other strip. Check it with the `pir` bring-up env: walking in must print A, then B, and B must drop *after* A once you are inside. If A is still HIGH when you are standing in B's half, narrow A's view more (the unit test `test_pir_outside_sensor_sees_too_much_counts_nothing` shows what happens otherwise). Don't aim either PIR at a window, heater or air vent.
 
 ---
 
@@ -249,17 +248,17 @@ Prices in EGP as listed on 2 Dec 2026. "Pick" is the recommended store for each 
 
 | Task | Priority | Period | Job |
 |---|---|---|---|
-| `countTask` | High | ~20–30 Hz | Read the VL53L1X in two zones (A = outside half, B = inside half), run the crossing state machine, push `in`/`out` events to a queue |
+| `countTask` | High | 50 Hz (`DOOR_SAMPLE_PERIOD_MS` = 20 ms) | Read both PIR pins (A = outside half, B = inside half), run the crossing state machine, push `in`/`out` events to a queue |
 | `envTask` | Low | every 10 s | Read BME280 + MQ-135, convert to physical units, publish telemetry |
 | `netTask` | Medium | event-driven | Wi-Fi + MQTT/TLS connect and reconnect (with back-off), publish the event queue, handle incoming commands |
 | `uiTask` | Medium | on change | Drive the LED ring colour, buzzer pattern and relay according to the shared state |
-| `powerTask` | Low | every 30 s | Decide when to enter deep sleep (count = 0 and no PIR motion for N minutes) |
+| `powerTask` | Low | every 30 s | Decide when to enter deep sleep (count = 0 and both door PIRs quiet for N minutes); wake on either PIR |
 
 Shared state (`count`, `capacity`, `fanState`, `mode`) is protected with a mutex. Events go through a FreeRTOS queue so a slow network never blocks counting.
 
 ### 6.3 People-counting state machine
 
-The VL53L1X can range over a smaller **region of interest (ROI)** of its 16×16 SPAD array. Alternate between a left ROI (zone A, outside) and a right ROI (zone B, inside). A zone is "occupied" when distance < `floorDistance − threshold` (set during calibration).
+Two PIRs watch the doorway one after the other: PIR A the outside half (zone A), PIR B the inside half (zone B). A zone is "occupied" while its PIR's OUT pin is HIGH. Because OUT stays HIGH for the hold time after the person has passed, a normal crossing goes A → A+B → B (A drops first) → nothing, which is the same order the state machine already expects.
 
 ```mermaid
 stateDiagram-v2
@@ -274,18 +273,18 @@ stateDiagram-v2
   A_ONLY_OUT --> IDLE: both free / count-- (EXIT)
   A_FIRST --> IDLE: both free (turned back)
   B_FIRST --> IDLE: both free (turned back)
-  AB_IN --> IDLE: timeout 3 s
-  AB_OUT --> IDLE: timeout 3 s
+  AB_IN --> IDLE: timeout 8 s (via WAIT_CLEAR)
+  AB_OUT --> IDLE: timeout 8 s (via WAIT_CLEAR)
 ```
 
 Rules:
 - Never let `count` go below 0.
-- If the PIR shows no motion inside for 10 min, reset `count = 0` (fixes accumulated drift).
-- Debounce: a zone must be occupied for ≥ 2 consecutive samples (`TOF_DEBOUNCE_SAMPLES`); it reads free again on the first free sample.
+- Drift is fixed by the staff dashboard's Reset button and the nightly reset at 23:00 (§8.3). *(The old "no PIR motion for 10 min → count = 0" rule was dropped on 2026-12-11: the door PIRs can't see the room.)*
+- Debounce: a zone must be occupied for ≥ 2 consecutive samples (`DOOR_DEBOUNCE_SAMPLES`); it reads free again on the first free sample.
 - Stepping back mid-crossing is allowed: B_ONLY_IN → AB_IN → A_FIRST (and the mirror for exits), so hesitation doesn't count.
 - Both zones occupied straight from IDLE: direction unknown, so stay in IDLE until one zone clears. AB_IN/AB_OUT → both free at once: back to IDLE without counting.
 - Implemented in `lib/core/DoorCounter` and unit-tested (`pio test -e native`).
-- The 3 s timeout (`TOF_CROSSING_TIMEOUT_MS`, measured from entering the current state) applies to **every** non-IDLE state. After a timeout, both zones must read free before the machine re-arms, so someone standing in the doorway can't generate events.
+- The 8 s timeout (`DOOR_CROSSING_TIMEOUT_MS`, measured from entering the current state) applies to **every** non-IDLE state. After a timeout, both zones must read free before the machine re-arms, so someone standing in the doorway can't generate events. It must be longer than the PIR hold time (`PIR_HOLD_MS`, measured in bring-up) plus walking time, or real crossings would be thrown away; `config.h` checks this at compile time.
 
 ### 6.4 Local rules (edge)
 
@@ -294,20 +293,21 @@ Rules:
 | `count < 0.8 × capacity` | Ring green |
 | `0.8 × capacity ≤ count < capacity` | Ring amber |
 | `count ≥ capacity` | Ring red; buzzer beeps 3× on every further ENTER |
-| Broker unreachable > 60 s | Node runs the §8.3 ventilation rule itself (fallback) |
+| Broker unreachable > 60 s | Node runs the §8.3 ventilation rule itself (fallback), with the last `cmd/fan_rule` settings it received (retained), or the `config.h` defaults |
 
 ### 6.5 Error handling (needed for report section 4)
 
-- I2C sensor not responding → retry 3×, then publish `{"error":"tof_timeout"}` to the status topic and blink the ring purple
+- I2C sensor (BME280) not responding → retry 3×, then publish `{"error":"bme_timeout"}` to the status topic and blink the ring purple
+- A door PIR HIGH for more than 60 s without a break (stuck, or aimed at a heat source) → publish `{"error":"pir_stuck"}`; the crossing timeout already stops it from counting
 - Wi-Fi/MQTT lost → keep counting offline, buffer up to 50 events in RAM, flush on reconnect (sequence numbers let the back end detect gaps)
 - Watchdog timer enabled on all tasks
-- Out-of-range readings (ToF status ≠ valid) are discarded
+- Out-of-range readings (BME280, MQ-135) are discarded. Each PIR input has a pull-down, so a loose wire reads "nobody" and can only *miss* people, never add phantom ones
 
 ### 6.6 Sensor calibration (R1)
 
 | Sensor | Procedure |
 |---|---|
-| VL53L1X | Run the built-in offset calibration at a known distance; record the empty-doorway floor distance (mean of 100 samples); set threshold ≈ floor − 600 mm; test with team members of different heights |
+| 2× PIR | No unit conversion (digital). With the `pir` bring-up env: measure the hold time after a quick wave and write it to `PIR_HOLD_MS`; adjust tubes and sensitivity until walking in prints A then B every time; set `PIR_SWAP_AB` if the order is reversed; walk-test with team members at different speeds |
 | MQ-135 | Preheat ≥ 24 h (at least several hours before measurements); measure Rs in fresh outdoor air, set **R₀** so the reading equals ~420 ppm background; convert with `ppm ≈ a·(Rs/R₀)^b`, using the curve-fit constants from the open-source MQ135 Arduino library (a ≈ 116.6, b ≈ −2.77). Apply BME280 temperature/humidity correction. **State clearly that this is an approximate CO₂-equivalent index.** |
 | BME280 | Compare against a reference thermometer/hygrometer; record the offset |
 | ADC | Use `analogReadMilliVolts()` (factory eFuse calibration) and multiply by the divider ratio (1.5) |
@@ -343,6 +343,7 @@ Base: `cse464/<building>/<labId>/...` (example: `cse464/eng2/lab301/...`)
 | `…/actuator/state` | node → broker | 1 | yes | `{"fan":true,"sign":"red","buzzer":false}` |
 | `…/cmd/capacity` | dashboard → node | 1 | yes | `{"capacity":30}` |
 | `…/cmd/reset` | dashboard → node | 1 | no | `{"count":0}` |
+| `…/cmd/fan_rule` | dashboard / Node-RED editor → node **and** Node-RED (added 2026-12-11) | 1 | **yes** | `{"on_c":28,"busy_pct":80}`: fan on above `on_c` °C (off 1 °C below) when more than `busy_pct` % full; `busy_pct` 0 = temperature only. Ranges 15–40 °C, 0–100 %. Retained, so Node-RED and a rebooted node get the lab's setting back |
 | `…/cmd/fan` | back end → node | 1 | no | `{"fan":"on","source":"rule:hot_busy"}`, `{"fan":"off","source":"rule:hot_busy"}` or `{"fan":"auto"}` (auto = node applies the §8.3 temperature + occupancy rule itself) |
 
 **Message contract (sensor-agnostic, 2026-12-11).** The counting sensor is still undecided (§4.6), so the back end and the student app depend only on these rules, never on the sensor:
@@ -386,9 +387,10 @@ The real file is **[backend/docker-compose.yml](backend/docker-compose.yml)** (s
 
 | Rule | Logic |
 |---|---|
-| **Ventilation (R8 through the back end)** | If `t > 28 °C` **and** `count > 0.8×capacity` → publish `cmd/fan {"fan":"on"}`. Turn off when `t < 27 °C` **or** `count ≤ 0.8×capacity`. The 1 °C gap is hysteresis, so the fan doesn't flap around one temperature. Re-evaluated on every env reading and every count change. Air quality (`aq_ppm`) is stored and shown but does not drive the fan (team decision, 2026-12-08). Thresholds are in `config.h` (`FAN_HOT_C`, `FAN_HOT_OFF_C`). |
+| **Ventilation (R8 through the back end)** | If `t > on_c` **and** `count > busy_pct % × capacity` → publish `cmd/fan {"fan":"on"}`. Turn off when `t < on_c − 1 °C` **or** the count drops to that percentage or less. Defaults: `on_c` = 28 °C, `busy_pct` = 80 %. **Staff can change both per lab** on the staff dashboard (two boxes under Controls), and an admin from the Node-RED editor ("set fan rule (admin)" inject node); `busy_pct` 0 makes it a temperature-only rule. The setting travels as the retained `cmd/fan_rule` message (§7.2), so it survives restarts and reaches the node for its fallback (added 2026-12-11, team request). The 1 °C gap is hysteresis, so the fan doesn't flap around one temperature. Re-evaluated on every env reading and every count change. Air quality (`aq_ppm`) is stored and shown but does not drive the fan (team decision, 2026-12-08). Defaults are in `config.h` (`FAN_HOT_C`, `FAN_HOT_OFF_C`, `FAN_BUSY_PERCENT`) and `docker-compose.yml`. |
 | **Full alert** | On the transition to `status = full` → Telegram message to the TA group (optional) |
 | **Offline alert** | `node/status` = offline for > 2 min → alert |
+| **Nightly reset** (added 2026-12-11) | Every day at 23:00, every lab that still reports `count > 0` gets `cmd/reset {"count":0}` (not retained). Replaces the dropped R8(c) PIR auto-reset and lets the node deep-sleep overnight |
 | **Data validation** | Drop messages with missing fields or out-of-range values; log them |
 
 ### 8.4 Dashboard panels
@@ -429,7 +431,7 @@ Answers the student question from §1 ("Is lab X free right now?") with no login
 | Plain WebSockets (port 9001) | The student data is public and read-only, so we use plain `ws://`: phones would reject our self-signed CA on `wss://`. The node hop (8883) is TLS, which meets R9. `wss://` with a publicly trusted certificate is future work. At most 200 WebSocket connections |
 | Default credentials | All defaults changed (Mosquitto, Node-RED admin, Grafana admin, InfluxDB); none hard-coded in the public repo (use a `secrets.h` that is git-ignored) |
 | Replay / duplicates | `seq` + `ts` checked by the back end |
-| Privacy | No camera, no identities. The ToF sensor only sees distance, so data is anonymous by design. Explain this in the report. |
+| Privacy | No camera, no identities. A PIR only senses moving heat (one bit: motion or not), so data is anonymous by design. Explain this in the report. |
 
 **Mosquitto config snippet:**
 
@@ -464,9 +466,9 @@ Use a **separate board** to read the INA219. The node can't measure itself while
 
 | Mode | What is on | Measure |
 |---|---|---|
-| **Active (counting + transmit)** | CPU, ToF ranging, Wi-Fi TX bursts, LEDs | Average and peak current |
-| **Idle awake** | Wi-Fi connected in modem-sleep, ToF ranging, no LED animation | Average current |
-| **Deep sleep** | RTC + PIR wake-up only | Average current |
+| **Active (counting + transmit)** | CPU, both PIRs, Wi-Fi TX bursts, LEDs | Average and peak current |
+| **Idle awake** | Wi-Fi connected in modem-sleep, both PIRs, no LED animation | Average current |
+| **Deep sleep** | RTC + the two PIRs as wake-up sources only | Average current |
 | Each of the above **with and without the MQ-135 heater** | | Shows what the gas sensor costs |
 
 ### 10.3 Duty-cycle model
@@ -474,7 +476,7 @@ Use a **separate board** to read the INA219. The node can't measure itself while
 Example usage profile for a teaching lab (replace with your own assumptions and **your measured currents**):
 
 - Lab occupied 10 h/day → node awake (active + idle mix)
-- Lab empty 14 h/day → deep sleep, woken by the PIR
+- Lab empty 14 h/day → deep sleep, woken by either door PIR
 
 ```
 I_avg = (t_active·I_active + t_idle·I_idle + t_sleep·I_sleep) / 24 h
@@ -498,7 +500,7 @@ With the MQ-135 heater on all the time (+~150 mA while awake), I_avg roughly tri
 
 | Metric | Method | Target |
 |---|---|---|
-| **Counting accuracy** | 50+ crossings (single walkers, two people in a row, someone hesitating in the doorway, different heights). Compare with a manual tally. Report correct / missed / false counts. | ≥ 95% single-file accuracy; report the side-by-side failure honestly |
+| **Counting accuracy** | 50+ crossings by single walkers spaced at least 6 s apart (PIR hold + blocking time), in and out, at different speeds, plus someone hesitating in the doorway. Compare with a manual tally. Then a separate set with two people 1–2 s apart and side by side. Report correct / missed / false counts for each set. | ≥ 95% for spaced single walkers; report the close-together and side-by-side failures honestly (expected: counted as one) |
 | **End-to-end latency** | Node stamps `ts` (NTP); Node-RED computes `arrival − ts` for 100 events. Also measure the command round-trip: dashboard → node → `actuator/state` | Median < 500 ms; report median and 95th percentile |
 | **Packet loss** | Count gaps in `seq` over a 2-hour run, with QoS 0 vs. QoS 1 | QoS 1: 0 lost |
 | **Ventilation loop** | Set capacity low (e.g. 3) and walk 3 people in, then warm the BME280 (hand or hair dryer from a distance) past 28 °C; log t, count, fan ON/OFF times. Then walk people out and let it cool | Fan on within one env reading of both conditions holding; off when either clears |
@@ -515,7 +517,7 @@ Every member must be able to explain the whole system in Q&A (10% of the grade),
 
 | Member | Owns | Also responsible for |
 |---|---|---|
-| **1 — Hardware lead** | Wiring, mounting, calibration (ToF, MQ-135, BME280), wiring diagram (Fritzing/KiCad) | Report §3 Hardware |
+| **1 — Hardware lead** | Wiring, mounting, calibration (PIR tubes and hold time, MQ-135, BME280), wiring diagram (Fritzing/KiCad) | Report §3 Hardware |
 | **2 — Firmware lead** | FreeRTOS tasks, counting state machine, local rules, error handling | Report §4 Firmware |
 | **3 — Network & security** | Wi-Fi, MQTT/TLS, certificates, ACLs, topic design, Wireshark proof | Report §5 Communication, §7 Security |
 | **4 — Back end & dashboard** | Docker stack, Node-RED rules, InfluxDB, Grafana / Dashboard 2.0 | Report §6 Back end |
@@ -531,10 +533,10 @@ The demo is in **Week 13** lab sessions, and **late submissions are not allowed*
 
 | Week | Goal | Tasks | Done when |
 |---|---|---|---|
-| **1 — Approve & order** | Approval + parts in hand | Pitch the idea to the instructor (1 page: problem, R1–R10 table, BOM). **Order the VL53L1X first** (fall back to 2× VL53L0X). Order everything else from Makers/Electra. Create the Git repo. Install PlatformIO, Docker. Each member does a "hello world" in their area (blink, local Mosquitto, etc.) | Approval received; parts ordered; repo created |
-| **2 — Bring-up** | Every part works on its own | Read each sensor and print values in physical units; drive ring/buzzer/relay; ToF two-zone ROI test; Mosquitto + Node-RED + InfluxDB running in Docker; ESP32 publishes to MQTT (plain 1883 for now) | Each sensor/actuator shows the correct output; data appears in InfluxDB |
+| **1 — Approve & order** | Approval + parts in hand | Pitch the idea to the instructor (1 page: problem, R1–R10 table, BOM). Order everything from Makers/Electra (2 PIRs + 1 spare). Create the Git repo. Install PlatformIO, Docker. Each member does a "hello world" in their area (blink, local Mosquitto, etc.) | Approval received; parts ordered; repo created |
+| **2 — Bring-up** | Every part works on its own | Read each sensor and print values in physical units; drive ring/buzzer/relay; two-PIR door test (A then B order, hold time); Mosquitto + Node-RED + InfluxDB running in Docker; ESP32 publishes to MQTT (plain 1883 for now) | Each sensor/actuator shows the correct output; data appears in InfluxDB |
 | **3 — Integration & closed loop** | End-to-end system | FreeRTOS task structure; counting state machine; local FULL rule; back-end ventilation rule + downlink commands; dashboard v1 (live count, status, gauges, buttons); student web app (§8.5); door mount prototype | Walk through the door → dashboard updates; bad air → fan turns on from a back-end command |
-| **4 — Security, energy, robustness** | R9 + R10 + reliability | Generate CA/certs; switch to TLS 8883 + ACLs + passwords; Wireshark proof; INA219 power meter; deep sleep + PIR wake; offline buffering + reconnect; calibration runs (ToF threshold, MQ-135 R₀) | All of R1–R10 working at the same time; energy CSV logged |
+| **4 — Security, energy, robustness** | R9 + R10 + reliability | Generate CA/certs; switch to TLS 8883 + ACLs + passwords; Wireshark proof; INA219 power meter; deep sleep + PIR wake; offline buffering + reconnect; calibration runs (PIR tubes and hold time, MQ-135 R₀) | All of R1–R10 working at the same time; energy CSV logged |
 | **5 — Evaluate, write, rehearse** | Grade-ready | 50-crossing accuracy test; latency + packet loss; air-quality loop test; plots; write the IEEE 6–8 page report (everyone writes their section); test **on the real lab Wi-Fi**; full demo rehearsal ×2 with timed Q&A practice | Report submitted; demo runs end-to-end in under 10 min three times in a row |
 
 **Checkpoints:** a short team meeting twice a week; keep the task list in GitHub Issues or a shared sheet.
@@ -562,12 +564,13 @@ Have a **phone hotspot** configured as backup Wi-Fi, a **pre-recorded video** of
 
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
-| VL53L1X out of stock | High | High | Order today from whichever store has it; fallback 2× VL53L0X with XSHUT addressing |
+| PIR hold time merges people walking close together | High | Medium | Shortest hold (pot fully anticlockwise); evaluate with walkers spaced ≥ 6 s and report the merged case as a limitation; dashboard Reset + nightly reset fix drift |
+| PIRs see too much (corridor, room, each other's zone) | Medium | High | Tubes or blinders; mount at the narrowest point of the door; check the A-then-B order with the `pir` bring-up env before every demo |
 | Lab Wi-Fi blocks port 8883 or has a login page | Medium | High | Test early; phone hotspot as backup; or run the broker on 443 |
-| Miscounts (two people side by side) | High | Medium | Document as a limitation; PIR auto-reset; manual correction button; mount at the narrowest point of the door |
+| Miscounts (two people side by side) | High | Medium | Document as a limitation; manual Reset button; nightly reset at 23:00; mount at the narrowest point of the door |
 | MQ-135 drift / readings not real ppm | High | Low | Call it an "air-quality index"; calibrate R₀; use relative thresholds + hysteresis |
 | TLS on ESP32 fails (time not synced, wrong CA) | Medium | High | Sync NTP before connecting; test with `mosquitto_sub --cafile` first |
-| Deep sleep makes the node miss exits | Medium | Medium | Only sleep when count = 0 and no motion for 10 min |
+| Deep sleep makes the node miss exits | Medium | Medium | Only sleep when count = 0 and both door PIRs have been quiet for 10 min; either PIR wakes it |
 | Parts damaged (5 V into an ESP32 pin) | Medium | High | Divider on MQ-135; buy a spare ESP32; check wiring before powering |
 | Demo-day failure | Low | Very high | Rehearse on the real network; backup video; spare board pre-flashed |
 
@@ -590,7 +593,7 @@ IEEE conference format, 6–8 pages:
 | 9. Evaluation | §11 | Accuracy chart, latency CDF, packet-loss table |
 | 10. Limitations & future work | §15 + below | — |
 
-**Future work ideas:** multi-lab "find a free lab" map; real NDIR CO₂ sensor; LoRaWAN for buildings without Wi-Fi; custom low-power PCB; predicting busy hours from history; mmWave radar (LD2450) for in-room counting as a cross-check.
+**Future work ideas:** multi-lab "find a free lab" map; real NDIR CO₂ sensor; LoRaWAN for buildings without Wi-Fi; custom low-power PCB; predicting busy hours from history; mmWave radar (LD2450) or a ToF sensor for in-room counting as a cross-check, which would also bring back the "nobody inside → count = 0" rule.
 
 **Citations:** the handout requires citing all libraries, tutorials and AI assistants used. The running list is **[docs/CITATIONS.md](docs/CITATIONS.md)** (libraries with versions and licences, borrowed constants, AI-assistance log). **[docs/walkthrough.md](docs/walkthrough.md)** prepares every member to explain every line, as the handout requires.
 
@@ -601,7 +604,6 @@ IEEE conference format, 6–8 pages:
 ## 17. Software, libraries and references
 
 **Firmware libraries (Arduino/PlatformIO):**
-- `SparkFun VL53L1X Arduino Library` (supports ROI setting for two-zone counting)
 - `Adafruit BME280` + `Adafruit Unified Sensor`
 - `Adafruit NeoPixel` (or `FastLED`)
 - **ESP-IDF `esp-mqtt`** (`mqtt_client.h`, built into the ESP32 Arduino core) with its built-in TLS (esp-tls). *Changed from PubSubClient, which can only publish at QoS 0 and so cannot meet the QoS 1 design in §7.2.* Platform pinned to `espressif32@6.9.0` (Arduino core 2.0.17 / IDF 4.4).
@@ -612,7 +614,7 @@ IEEE conference format, 6–8 pages:
 **Back end:** Eclipse Mosquitto · Node-RED (+ `node-red-contrib-influxdb`, `@flowfuse/node-red-dashboard`, optional `node-red-contrib-telegrambot`) · InfluxDB 2 · Grafana · Docker Compose · OpenSSL (certificates) · Wireshark
 
 **Useful searches/docs:**
-- ST VL53L1X people-counting application note and reference code (search "VL53L1X people counting")
+- HC-SR501 PIR module datasheet / user manual (hold-time and sensitivity pots, H/L trigger jumper, ~2.5 s blocking time)
 - Espressif ESP32 datasheet (deep-sleep current, ADC limits) and ESP-IDF sleep-modes guide
 - Mosquitto TLS and ACL documentation
 - MQ-135 datasheet (Hanwei) for the sensitivity curve

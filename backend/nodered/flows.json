@@ -326,7 +326,8 @@
     "wires": [
       [
         "ventilation",
-        "offline"
+        "offline",
+        "nightly_reset"
       ]
     ]
   },
@@ -351,7 +352,7 @@
     "type": "function",
     "z": "tab_rules",
     "name": "ventilation rule",
-    "func": "// Ventilation rule (plan §8.3: R8 through the back end). One copy of this node serves every lab.\n//   Fan ON  when hotter than FAN_HOT_C      AND the lab is busy.\n//   Fan OFF when cooler than FAN_HOT_OFF_C  OR  the lab is no longer busy.\n// The 1 °C gap between the two is hysteresis, so the fan doesn't flap around one temperature.\n// The rule only acts while the lab's fan mode is \"auto\"; the staff dashboard can force on/off (plan §7.2).\n// Thresholds come from docker-compose.yml and must match config.h (the node's offline fallback).\nconst HOT_C = Number(env.get(\"FAN_HOT_C\"));\nconst HOT_OFF_C = Number(env.get(\"FAN_HOT_OFF_C\"));\nconst BUSY_FRACTION = Number(env.get(\"BUSY_FRACTION\"));\n// A fan report the node sent before our last command reached it is out of date. Reports arriving this\n// soon after we sent a command are ignored, otherwise they would undo our own command.\nconst COMMAND_SETTLE_MS = 5000;\n\n// The ONLY place on the back end that decides \"busy\".\n// Counting sensor: more than BUSY_FRACTION (80%) of capacity is inside.\n// Presence-only sensor (no count, plan §4.6): someone is inside.\nfunction isBusy(occ) {\n    if (!occ) {\n        return false;\n    }\n    if (typeof occ.count === \"number\" && typeof occ.capacity === \"number\") {\n        return occ.count > BUSY_FRACTION * occ.capacity;\n    }\n    return occ.status === \"occupied\" || occ.status === \"almost_full\" || occ.status === \"full\";\n}\n\nfunction fanCommand(key, on, source) {\n    lab.commandAt = Date.now();\n    return {\n        topic: \"cse464/\" + key + \"/cmd/fan\",\n        qos: 1,\n        retain: false,\n        payload: JSON.stringify({ fan: on ? \"on\" : \"off\", source: source })\n    };\n}\n\n// What we know about each lab, kept between messages.\nconst key = msg.lab.key;\nconst labs = flow.get(\"ventilation\") || {};\nconst lab = labs[key] || { occ: null, t: null, fanOn: false, mode: \"auto\", commandAt: 0 };\nlabs[key] = lab;\n\nif (msg.kind === \"occupancy\") {\n    lab.occ = msg.payload;\n} else if (msg.kind === \"env\" && typeof msg.payload.t === \"number\") {\n    lab.t = msg.payload.t;\n} else if (msg.kind === \"actuator/state\" && typeof msg.payload.fan === \"boolean\") {\n    // The node reports what the relay is really doing. A report only corrects what we believe;\n    // it never triggers a command by itself.\n    if (Date.now() - lab.commandAt > COMMAND_SETTLE_MS) {\n        lab.fanOn = msg.payload.fan;\n    }\n    flow.set(\"ventilation\", labs);\n    return null;\n} else if (msg.kind === \"fan/mode\") {\n    // From the staff dashboard: \"auto\", \"on\" or \"off\".\n    lab.mode = msg.payload;\n    flow.set(\"ventilation\", labs);\n    node.status({ text: key + \": mode \" + lab.mode });\n    if (lab.mode === \"auto\") {\n        return null;  // the rule takes over again at the next env reading (every 10 s)\n    }\n    lab.fanOn = lab.mode === \"on\";\n    const command = fanCommand(key, lab.fanOn, \"dashboard\");\n    flow.set(\"ventilation\", labs);\n    return command;\n} else {\n    return null;  // other kinds don't affect the fan\n}\nflow.set(\"ventilation\", labs);\n\nif (lab.mode !== \"auto\" || lab.t === null) {\n    return null;\n}\n\nlet wantOn = lab.fanOn;\nif (!lab.fanOn && lab.t > HOT_C && isBusy(lab.occ)) {\n    wantOn = true;\n} else if (lab.fanOn && (lab.t < HOT_OFF_C || !isBusy(lab.occ))) {\n    wantOn = false;\n}\nif (wantOn === lab.fanOn) {\n    return null;  // only send a command when something changes\n}\n\n// Assume it worked; the node's next actuator/state message confirms or corrects this.\nlab.fanOn = wantOn;\nconst command = fanCommand(key, wantOn, \"rule:hot_busy\");\nflow.set(\"ventilation\", labs);\nnode.status({ fill: wantOn ? \"green\" : \"grey\", shape: \"dot\", text: key + \": fan \" + (wantOn ? \"ON\" : \"OFF\") + \" at \" + lab.t + \" °C\" });\nreturn command;\n",
+    "func": "// Ventilation rule (plan §8.3: R8 through the back end). One copy of this node serves every lab.\n//   Fan ON  when hotter than lab.onC                 AND the lab is busy (fuller than lab.busyPct %).\n//   Fan OFF when cooler than lab.onC - HYSTERESIS_C  OR  the lab is no longer busy.\n// busyPct = 0 means \"temperature only\": the number of people doesn't matter.\n// The gap (1 °C) is hysteresis, so the fan doesn't flap around one temperature.\n// Staff change onC and busyPct per lab from the dashboard (or the editor): they arrive as \"fan/rule\"\n// messages from the retained cmd/fan_rule topic. Until then the defaults below apply.\n// The rule only acts while the lab's fan mode is \"auto\"; the staff dashboard can force on/off (plan §7.2).\n// Defaults come from docker-compose.yml and must match config.h (the node's offline fallback).\nconst HOT_C = Number(env.get(\"FAN_HOT_C\"));\nconst HYSTERESIS_C = HOT_C - Number(env.get(\"FAN_HOT_OFF_C\"));\nconst DEFAULT_BUSY_PCT = Math.round(Number(env.get(\"BUSY_FRACTION\")) * 100);\n// A fan report the node sent before our last command reached it is out of date. Reports arriving this\n// soon after we sent a command are ignored, otherwise they would undo our own command.\nconst COMMAND_SETTLE_MS = 5000;\n\n// The ONLY place on the back end that decides \"busy\".\n// busyPct 0: always busy, so only the temperature counts.\n// Counting sensor: more than busyPct % of capacity is inside (default 80%).\n// Presence-only sensor (no count, plan §4.6): someone is inside.\nfunction isBusy(occ, busyPct) {\n    if (busyPct === 0) {\n        return true;\n    }\n    if (!occ) {\n        return false;\n    }\n    if (typeof occ.count === \"number\" && typeof occ.capacity === \"number\") {\n        return occ.count > (busyPct / 100) * occ.capacity;\n    }\n    return occ.status === \"occupied\" || occ.status === \"almost_full\" || occ.status === \"full\";\n}\n\nfunction fanCommand(key, on, source) {\n    lab.commandAt = Date.now();\n    return {\n        topic: \"cse464/\" + key + \"/cmd/fan\",\n        qos: 1,\n        retain: false,\n        payload: JSON.stringify({ fan: on ? \"on\" : \"off\", source: source })\n    };\n}\n\n// What we know about each lab, kept between messages.\nconst key = msg.lab.key;\nconst labs = flow.get(\"ventilation\") || {};\nconst lab = labs[key] || { occ: null, t: null, fanOn: false, mode: \"auto\", commandAt: 0 };\nlabs[key] = lab;\nif (typeof lab.onC !== \"number\") {\n    lab.onC = HOT_C;              // no setting saved for this lab yet: use the defaults\n    lab.busyPct = DEFAULT_BUSY_PCT;\n}\n\nif (msg.kind === \"occupancy\") {\n    lab.occ = msg.payload;\n} else if (msg.kind === \"env\" && typeof msg.payload.t === \"number\") {\n    lab.t = msg.payload.t;\n} else if (msg.kind === \"actuator/state\" && typeof msg.payload.fan === \"boolean\") {\n    // The node reports what the relay is really doing. A report only corrects what we believe;\n    // it never triggers a command by itself.\n    if (Date.now() - lab.commandAt > COMMAND_SETTLE_MS) {\n        lab.fanOn = msg.payload.fan;\n    }\n    flow.set(\"ventilation\", labs);\n    return null;\n} else if (msg.kind === \"fan/rule\") {\n    // New thresholds from the staff dashboard or the editor. Then re-check the fan straight away.\n    lab.onC = msg.payload.on_c;\n    lab.busyPct = msg.payload.busy_pct;\n    node.status({ text: key + \": on above \" + lab.onC + \" °C, busy over \" + lab.busyPct + \"%\" });\n} else if (msg.kind === \"fan/mode\") {\n    // From the staff dashboard: \"auto\", \"on\" or \"off\".\n    lab.mode = msg.payload;\n    flow.set(\"ventilation\", labs);\n    node.status({ text: key + \": mode \" + lab.mode });\n    if (lab.mode === \"auto\") {\n        return null;  // the rule takes over again at the next env reading (every 10 s)\n    }\n    lab.fanOn = lab.mode === \"on\";\n    const command = fanCommand(key, lab.fanOn, \"dashboard\");\n    flow.set(\"ventilation\", labs);\n    return command;\n} else {\n    return null;  // other kinds don't affect the fan\n}\nflow.set(\"ventilation\", labs);\n\nif (lab.mode !== \"auto\" || lab.t === null) {\n    return null;\n}\n\nlet wantOn = lab.fanOn;\nconst busy = isBusy(lab.occ, lab.busyPct);\nif (!lab.fanOn && lab.t > lab.onC && busy) {\n    wantOn = true;\n} else if (lab.fanOn && (lab.t < lab.onC - HYSTERESIS_C || !busy)) {\n    wantOn = false;\n}\nif (wantOn === lab.fanOn) {\n    return null;  // only send a command when something changes\n}\n\n// Assume it worked; the node's next actuator/state message confirms or corrects this.\nlab.fanOn = wantOn;\nconst command = fanCommand(key, wantOn, \"rule:hot_busy\");\nflow.set(\"ventilation\", labs);\nnode.status({ fill: wantOn ? \"green\" : \"grey\", shape: \"dot\", text: key + \": fan \" + (wantOn ? \"ON\" : \"OFF\") + \" at \" + lab.t + \" °C\" });\nreturn command;\n",
     "outputs": 1,
     "timeout": 0,
     "noerr": 0,
@@ -435,6 +436,173 @@
     "x": 615,
     "y": 220,
     "wires": []
+  },
+  {
+    "id": "nightly_tick",
+    "type": "inject",
+    "z": "tab_rules",
+    "name": "every night 23:00",
+    "props": [
+      {
+        "p": "topic",
+        "vt": "str"
+      }
+    ],
+    "repeat": "",
+    "crontab": "00 23 * * *",
+    "once": false,
+    "onceDelay": 0.1,
+    "topic": "nightly",
+    "x": 140,
+    "y": 300,
+    "wires": [
+      [
+        "nightly_reset"
+      ]
+    ]
+  },
+  {
+    "id": "nightly_reset",
+    "type": "function",
+    "z": "tab_rules",
+    "name": "nightly reset",
+    "func": "// Nightly reset (replaces the old \"no motion for 10 min -> count = 0\" rule, R8c, dropped on 2026-12-11).\n// The door PIRs only see the doorway, so they cannot tell that people are still sitting in the lab, and a\n// missed or doubled crossing would otherwise stay in the count forever. At 23:00 the lab is closed, so every\n// lab that still reports people gets cmd/reset. Staff can also reset at any time from the dashboard.\n// Input 1: messages from \"check message\", to learn each lab's last count.\n// Input 2: the 23:00 tick from the \"every night 23:00\" inject node (msg.topic \"nightly\").\nconst counts = context.get(\"counts\") || {};\n\nif (msg.topic === \"nightly\") {\n    for (const key of Object.keys(counts)) {\n        if (counts[key] > 0) {\n            node.warn(\"Nightly reset: \" + key + \" still reported \" + counts[key] + \" people\");\n            // Not retained, like the dashboard's Reset button: a reset is a one-off action.\n            node.send({\n                topic: \"cse464/\" + key + \"/cmd/reset\",\n                qos: 1,\n                retain: false,\n                payload: JSON.stringify({ count: 0 })\n            });\n        }\n    }\n    return null;\n}\n\n// Only nodes that count people have a count; presence-only nodes are skipped.\nif (msg.kind === \"occupancy\" && typeof msg.payload.count === \"number\") {\n    counts[msg.lab.key] = msg.payload.count;\n    context.set(\"counts\", counts);\n}\nreturn null;\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 370,
+    "y": 300,
+    "wires": [
+      [
+        "cmd_out",
+        "dbg_cmds"
+      ]
+    ],
+    "info": ""
+  },
+  {
+    "id": "in_fanrule",
+    "type": "mqtt in",
+    "z": "tab_rules",
+    "name": "cse464/+/+/cmd/fan_rule (retained settings)",
+    "topic": "cse464/+/+/cmd/fan_rule",
+    "qos": "1",
+    "datatype": "utf8",
+    "broker": "broker",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 190,
+    "y": 380,
+    "wires": [
+      [
+        "read_fan_rule"
+      ]
+    ]
+  },
+  {
+    "id": "read_fan_rule",
+    "type": "function",
+    "z": "tab_rules",
+    "name": "read fan rule",
+    "func": "// Fan rule settings -> ventilation rule (output 1) and staff dashboard (output 2).\n// Topic: cse464/<building>/<lab>/cmd/fan_rule, payload {\"on_c\": 28, \"busy_pct\": 80}.\n// The message is RETAINED: the broker keeps each lab's last setting, so after a Node-RED restart the\n// rule gets it back at once, and the door node can use it for its offline fallback (plan §7.2).\nconst MIN_C = 15;   // a fan threshold outside 15-40 °C is surely a typing mistake\nconst MAX_C = 40;\nfunction validRule(onC, busyPct) {\n    return typeof onC === \"number\" && isFinite(onC) && onC >= MIN_C && onC <= MAX_C &&\n        Number.isInteger(busyPct) && busyPct >= 0 && busyPct <= 100;\n}\n\nconst parts = msg.topic.split(\"/\");\nif (parts.length !== 5 || msg.payload === \"\") {\n    return null;  // not a lab topic, or the retained setting was cleared\n}\nlet data;\ntry {\n    data = JSON.parse(msg.payload);\n} catch (e) {\n    node.warn(\"Ignoring fan rule on \" + msg.topic + \": not JSON\");\n    return null;\n}\nif (!data || !validRule(data.on_c, data.busy_pct)) {\n    node.warn(\"Ignoring fan rule on \" + msg.topic + \": need on_c \" + MIN_C + \"-\" + MAX_C + \" and busy_pct 0-100\");\n    return null;\n}\nconst key = parts[1] + \"/\" + parts[2];\nconst rule = { kind: \"fan/rule\", lab: { building: parts[1], lab: parts[2], key: key },\n               payload: { on_c: data.on_c, busy_pct: data.busy_pct } };\nreturn [rule, rule];\n",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 450,
+    "y": 380,
+    "wires": [
+      [
+        "ventilation"
+      ],
+      [
+        "lo_rule_dash"
+      ]
+    ],
+    "info": ""
+  },
+  {
+    "id": "lo_rule_dash",
+    "type": "link out",
+    "z": "tab_rules",
+    "name": "fan rule to dashboard",
+    "mode": "link",
+    "links": [
+      "li_rule_dash"
+    ],
+    "x": 655,
+    "y": 400,
+    "wires": []
+  },
+  {
+    "id": "inject_fan_rule",
+    "type": "inject",
+    "z": "tab_rules",
+    "name": "set fan rule (admin): edit lab/on_c/busy_pct, then click",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": 0.1,
+    "topic": "",
+    "payload": "{\"lab\":\"eng2/lab301\",\"on_c\":28,\"busy_pct\":80}",
+    "payloadType": "json",
+    "x": 250,
+    "y": 460,
+    "wires": [
+      [
+        "fan_rule_cmd"
+      ]
+    ]
+  },
+  {
+    "id": "li_fanrule_set",
+    "type": "link in",
+    "z": "tab_rules",
+    "name": "fan rule from dashboard",
+    "links": [
+      "lo_fanrule_set"
+    ],
+    "x": 135,
+    "y": 500,
+    "wires": [
+      [
+        "fan_rule_cmd"
+      ]
+    ]
+  },
+  {
+    "id": "fan_rule_cmd",
+    "type": "function",
+    "z": "tab_rules",
+    "name": "fan rule command",
+    "func": "// Builds the retained cmd/fan_rule message. Two senders:\n//   - the staff dashboard, one box at a time:  msg.payload = { on_c: 29.5 }  or  { busy_pct: 0 }\n//   - the \"set fan rule (admin)\" inject node in this tab:  { lab: \"eng2/lab301\", on_c: 28, busy_pct: 80 }\n// on_c: fan on above this temperature (off 1 °C below). busy_pct: and only when the lab is fuller than\n// this percentage of capacity; 0 = temperature only. The missing field keeps the lab's current value.\n// The ventilation rule does NOT change here: it changes when the broker hands the retained message back\n// (\"read fan rule\"), so the broker's copy is the one true setting.\nconst MIN_C = 15;   // a fan threshold outside 15-40 °C is surely a typing mistake\nconst MAX_C = 40;\nfunction validRule(onC, busyPct) {\n    return typeof onC === \"number\" && isFinite(onC) && onC >= MIN_C && onC <= MAX_C &&\n        Number.isInteger(busyPct) && busyPct >= 0 && busyPct <= 100;\n}\n\nconst p = msg.payload || {};\nconst key = typeof p.lab === \"string\" ? p.lab : env.get(\"DASHBOARD_LAB\");\nif (key.split(\"/\").length !== 2) {\n    node.warn(\"Ignoring fan rule: lab must look like \\\"eng2/lab301\\\"\");\n    return null;\n}\nconst labs = flow.get(\"ventilation\") || {};\nconst known = labs[key] || {};\nlet onC = typeof known.onC === \"number\" ? known.onC : Number(env.get(\"FAN_HOT_C\"));\nlet busyPct = typeof known.busyPct === \"number\" ? known.busyPct : Math.round(Number(env.get(\"BUSY_FRACTION\")) * 100);\nif (p.on_c !== undefined) onC = Number(p.on_c);\nif (p.busy_pct !== undefined) busyPct = Number(p.busy_pct);\nif (!validRule(onC, busyPct)) {\n    node.warn(\"Ignoring fan rule for \" + key + \": temperature must be \" + MIN_C + \"-\" + MAX_C +\n              \" °C and the percentage a whole number 0-100\");\n    return null;\n}\nnode.status({ text: key + \": on above \" + onC + \" °C, busy over \" + busyPct + \"%\" });\nreturn {\n    topic: \"cse464/\" + key + \"/cmd/fan_rule\",\n    qos: 1,\n    retain: true,\n    payload: JSON.stringify({ on_c: onC, busy_pct: busyPct })\n};\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 520,
+    "y": 480,
+    "wires": [
+      [
+        "cmd_out",
+        "dbg_cmds"
+      ]
+    ],
+    "info": ""
   },
   {
     "id": "dbg_alerts",
@@ -1004,5 +1172,200 @@
     "wires": [
       []
     ]
+  },
+  {
+    "type": "ui-number-input",
+    "z": "tab_dash",
+    "group": "grp_ctl",
+    "width": 0,
+    "height": 0,
+    "tooltip": "",
+    "delay": 300,
+    "passthru": false,
+    "sendOnDelay": false,
+    "sendOnBlur": false,
+    "sendOnEnter": true,
+    "className": "",
+    "clearable": false,
+    "icon": "",
+    "iconPosition": "left",
+    "iconInnerPosition": "inside",
+    "spinner": "default",
+    "topicType": "str",
+    "id": "w_fan_on_c",
+    "name": "Fan on above (°C)",
+    "order": 6,
+    "label": "Fan on above (°C), press Enter",
+    "topic": "on_c",
+    "min": 15,
+    "max": 40,
+    "step": 0.5,
+    "x": 150,
+    "y": 620,
+    "wires": [
+      [
+        "fan_rule_from_dash"
+      ]
+    ]
+  },
+  {
+    "type": "ui-number-input",
+    "z": "tab_dash",
+    "group": "grp_ctl",
+    "width": 0,
+    "height": 0,
+    "tooltip": "",
+    "delay": 300,
+    "passthru": false,
+    "sendOnDelay": false,
+    "sendOnBlur": false,
+    "sendOnEnter": true,
+    "className": "",
+    "clearable": false,
+    "icon": "",
+    "iconPosition": "left",
+    "iconInnerPosition": "inside",
+    "spinner": "default",
+    "topicType": "str",
+    "id": "w_busy_pct",
+    "name": "Busy above (%)",
+    "order": 7,
+    "label": "...when more than (%) full, 0 = always, Enter",
+    "topic": "busy_pct",
+    "min": 0,
+    "max": 100,
+    "step": 5,
+    "x": 150,
+    "y": 660,
+    "wires": [
+      [
+        "fan_rule_from_dash"
+      ]
+    ]
+  },
+  {
+    "id": "fan_rule_from_dash",
+    "type": "function",
+    "z": "tab_dash",
+    "name": "fan rule box to rule",
+    "func": "// One of the two fan-rule boxes on the dashboard. The box's topic says which setting it is\n// (\"on_c\" or \"busy_pct\"); the \"fan rule command\" node in the Rules tab checks the value and sends it.\nconst payload = {};\npayload[msg.topic] = Number(msg.payload);\nreturn { payload: payload };\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 390,
+    "y": 640,
+    "wires": [
+      [
+        "lo_fanrule_set"
+      ]
+    ],
+    "info": ""
+  },
+  {
+    "id": "lo_fanrule_set",
+    "type": "link out",
+    "z": "tab_dash",
+    "name": "to fan rule command",
+    "mode": "link",
+    "links": [
+      "li_fanrule_set"
+    ],
+    "x": 575,
+    "y": 640,
+    "wires": []
+  },
+  {
+    "id": "li_rule_dash",
+    "type": "link in",
+    "z": "tab_dash",
+    "name": "fan rule from rules",
+    "links": [
+      "lo_rule_dash"
+    ],
+    "x": 125,
+    "y": 720,
+    "wires": [
+      [
+        "show_fan_rule"
+      ]
+    ]
+  },
+  {
+    "id": "startup_rule",
+    "type": "inject",
+    "z": "tab_dash",
+    "name": "at start-up",
+    "props": [
+      {
+        "p": "topic",
+        "vt": "str"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "3",
+    "topic": "startup",
+    "x": 130,
+    "y": 760,
+    "wires": [
+      [
+        "show_fan_rule"
+      ]
+    ]
+  },
+  {
+    "id": "show_fan_rule",
+    "type": "function",
+    "z": "tab_dash",
+    "name": "show fan rule",
+    "func": "// Shows the dashboard lab's fan rule: fills both boxes (outputs 1, 2) and writes it as a sentence (output 3).\n// Input: a \"fan/rule\" message from the Rules tab, or the start-up tick (topic \"startup\"), which shows the\n// defaults from docker-compose.yml when no setting has been saved for this lab yet.\nconst HYSTERESIS_C = Number(env.get(\"FAN_HOT_C\")) - Number(env.get(\"FAN_HOT_OFF_C\"));\nlet rule;\nif (msg.topic === \"startup\") {\n    if (context.get(\"seen\")) {\n        return null;  // a saved setting already arrived\n    }\n    rule = { on_c: Number(env.get(\"FAN_HOT_C\")), busy_pct: Math.round(Number(env.get(\"BUSY_FRACTION\")) * 100) };\n} else {\n    if (msg.lab.key !== env.get(\"DASHBOARD_LAB\")) {\n        return null;\n    }\n    context.set(\"seen\", true);\n    rule = msg.payload;\n}\nlet text = \"on above \" + rule.on_c + \" °C\";\nif (rule.busy_pct === 0) {\n    text += \" (any number of people); off below \" + (rule.on_c - HYSTERESIS_C).toFixed(1) + \" °C\";\n} else {\n    text += \" when more than \" + rule.busy_pct + \"% full; off below \" + (rule.on_c - HYSTERESIS_C).toFixed(1) +\n            \" °C or when it empties\";\n}\nreturn [{ payload: rule.on_c }, { payload: rule.busy_pct }, { payload: text }];\n",
+    "outputs": 3,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 360,
+    "y": 740,
+    "wires": [
+      [
+        "w_fan_on_c"
+      ],
+      [
+        "w_busy_pct"
+      ],
+      [
+        "w_fan_rule"
+      ]
+    ],
+    "info": ""
+  },
+  {
+    "id": "w_fan_rule",
+    "type": "ui-text",
+    "z": "tab_dash",
+    "group": "grp_ctl",
+    "order": 5,
+    "width": 0,
+    "height": 0,
+    "name": "Fan rule",
+    "label": "Fan rule",
+    "format": "{{msg.payload}}",
+    "layout": "col-center",
+    "style": false,
+    "font": "",
+    "fontSize": 14,
+    "color": "#717171",
+    "wrapText": true,
+    "className": "",
+    "value": "payload",
+    "valueType": "msg",
+    "x": 580,
+    "y": 760,
+    "wires": []
   }
 ]

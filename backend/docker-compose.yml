@@ -67,7 +67,8 @@ services:
       INFLUX_ORG: ${INFLUX_ORG}
       INFLUX_BUCKET: ${INFLUX_BUCKET}
       INFLUX_TOKEN: ${INFLUX_TOKEN}
-      # Rule thresholds (plan §8.3). Keep in step with FAN_HOT_C / FAN_HOT_OFF_C / SIGN_AMBER_FRACTION
+      # Fan rule DEFAULTS (plan §8.3), used until staff change them on the dashboard. Keep in step with
+      # FAN_HOT_C / FAN_HOT_OFF_C / FAN_BUSY_PERCENT
       # in firmware/door-node/include/config.h: the node uses the same numbers for its offline fallback.
       FAN_HOT_C: "28.0"
       FAN_HOT_OFF_C: "27.0"

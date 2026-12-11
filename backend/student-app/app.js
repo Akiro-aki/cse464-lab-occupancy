@@ -15,7 +15,7 @@ var labs = {};
 // ---------------------------------------------------------------------------------------------
 
 // The occupancy message always has 'status'. 'count' and 'capacity' are optional: a presence-only sensor
-// (e.g. a PIR) can say "occupied" or "vacant" but not how many people are inside (plan §7.2).
+// (e.g. a single room PIR) can say "occupied" or "vacant" but not how many people are inside (plan §7.2).
 function describeOccupancy(occ) {
   if (!occ) {
     return { css: "unknown", status: "No data yet", people: "" };

@@ -76,7 +76,58 @@ r = vent2.run({ kind: "occupancy", lab: lab2, payload: { count: 3, capacity: 3, 
 assert.strictEqual(JSON.parse(r.payload).fan, "on");
 assert.strictEqual(vent2.run({ kind: "actuator/state", lab: lab2, payload: { fan: false } }), null, "report never sends");
 assert.strictEqual(vent2.run({ kind: "env", lab: lab2, payload: { t: 29.1 } }), null, "stale report ignored: no second ON");
+// Adjustable rule: temperature only (busy_pct 0) with a 25 °C threshold.
+const vent3 = instance("ventilation");
+const lab3 = { building: "sim", lab: "sim03", key: "sim/sim03" };
+assert.strictEqual(vent3.run({ kind: "env", lab: lab3, payload: { t: 26 } }), null, "default rule: 26 °C is not hot");
+r = vent3.run({ kind: "fan/rule", lab: lab3, payload: { on_c: 25, busy_pct: 0 } });
+assert.strictEqual(JSON.parse(r.payload).fan, "on", "new rule applies at once: 26 > 25, nobody needed");
+assert.strictEqual(vent3.run({ kind: "env", lab: lab3, payload: { t: 24.5 } }), null, "hysteresis: off only below 24");
+r = vent3.run({ kind: "env", lab: lab3, payload: { t: 23.9 } }); assert.strictEqual(JSON.parse(r.payload).fan, "off");
+// A custom occupancy percentage: on above 28 °C when more than 50% full.
+vent3.run({ kind: "fan/rule", lab: lab3, payload: { on_c: 28, busy_pct: 50 } });
+vent3.run({ kind: "env", lab: lab3, payload: { t: 29 } });
+assert.strictEqual(vent3.run({ kind: "occupancy", lab: lab3, payload: { count: 12, capacity: 25, status: "available" } }),
+                   null, "12/25 = 48% is not over 50%");
+r = vent3.run({ kind: "occupancy", lab: lab3, payload: { count: 13, capacity: 25, status: "available" } });
+assert.strictEqual(JSON.parse(r.payload).fan, "on", "13/25 = 52% is over 50%");
 console.log("ventilation: ok");
+
+const readRule = instance("read_fan_rule");
+r = readRule.run({ topic: "cse464/sim/sim03/cmd/fan_rule", payload: '{"on_c":29.5,"busy_pct":0}' });
+assert.strictEqual(r[0].kind, "fan/rule"); assert.strictEqual(r[0].lab.key, "sim/sim03");
+assert.deepStrictEqual(r[0].payload, { on_c: 29.5, busy_pct: 0 }); assert.strictEqual(r[1], r[0]);
+assert.strictEqual(readRule.run({ topic: "cse464/sim/sim03/cmd/fan_rule", payload: '{"on_c":55,"busy_pct":0}' }), null);
+assert.strictEqual(readRule.run({ topic: "cse464/sim/sim03/cmd/fan_rule", payload: '{"on_c":28,"busy_pct":7.5}' }), null);
+assert.strictEqual(readRule.run({ topic: "cse464/sim/sim03/cmd/fan_rule", payload: "nope" }), null);
+assert.strictEqual(readRule.run({ topic: "cse464/sim/sim03/cmd/fan_rule", payload: "" }), null, "cleared retained");
+assert.strictEqual(readRule.warns.length, 3);
+console.log("read_fan_rule: ok");
+
+const ruleCmd = instance("fan_rule_cmd");
+r = ruleCmd.run({ payload: { on_c: 29.5 } });  // from the dashboard box: lab = DASHBOARD_LAB, keeps busy_pct
+assert.strictEqual(r.topic, "cse464/sim/sim01/cmd/fan_rule"); assert.strictEqual(r.retain, true);
+assert.deepStrictEqual(JSON.parse(r.payload), { on_c: 29.5, busy_pct: 80 });
+r = ruleCmd.run({ payload: { busy_pct: 0 } });
+assert.deepStrictEqual(JSON.parse(r.payload), { on_c: 28, busy_pct: 0 }, "the other field keeps the current value");
+r = ruleCmd.run({ payload: { lab: "eng2/lab301", on_c: 26, busy_pct: 50 } });  // from the editor's inject node
+assert.strictEqual(r.topic, "cse464/eng2/lab301/cmd/fan_rule");
+assert.strictEqual(ruleCmd.run({ payload: { on_c: 99 } }), null, "out of range");
+assert.strictEqual(ruleCmd.run({ payload: { busy_pct: 33.3 } }), null, "not a whole number");
+assert.strictEqual(ruleCmd.run({ payload: { lab: "lab301", on_c: 26 } }), null, "lab needs building/lab");
+console.log("fan_rule_cmd: ok");
+
+const box = instance("fan_rule_from_dash");
+assert.deepStrictEqual(box.run({ topic: "on_c", payload: 27.5 }).payload, { on_c: 27.5 });
+const show = instance("show_fan_rule");
+r = show.run({ topic: "startup" });
+assert.strictEqual(r[0].payload, 28); assert.strictEqual(r[1].payload, 80);
+assert(r[2].payload.includes("above 28 °C") && r[2].payload.includes("80% full") && r[2].payload.includes("27.0"));
+r = show.run({ kind: "fan/rule", lab: { key: "sim/sim01" }, payload: { on_c: 25, busy_pct: 0 } });
+assert(r[2].payload.includes("any number of people") && r[2].payload.includes("24.0"));
+assert.strictEqual(show.run({ topic: "startup" }), null, "defaults not shown once a setting arrived");
+assert.strictEqual(show.run({ kind: "fan/rule", lab: { key: "eng2/lab301" }, payload: { on_c: 25, busy_pct: 0 } }), null);
+console.log("show_fan_rule: ok");
 
 const pick = instance("pick_lab");
 r = pick.run({ kind: "occupancy", lab, payload: { count: 3, capacity: 25, status: "available" } });
@@ -89,6 +140,20 @@ const cap = instance("capacity_cmd");
 assert.strictEqual(JSON.parse(cap.run({ payload: 30 }).payload).capacity, 30);
 assert.strictEqual(cap.run({ payload: 0 }), null);
 console.log("capacity_cmd: ok");
+
+// Nightly reset: only labs that still report people get cmd/reset; presence-only labs are skipped.
+const night = instance("nightly_reset");
+night.run({ kind: "occupancy", lab, payload: { count: 4, capacity: 25, status: "available" } });
+night.run({ kind: "occupancy", lab: { key: "eng2/lab301" }, payload: { count: 0, capacity: 25, status: "available" } });
+night.run({ kind: "occupancy", lab: { key: "eng2/lab302" }, payload: { status: "occupied" } });
+assert.strictEqual(night.run({ kind: "env", lab, payload: { t: 24 } }), null);
+assert.strictEqual(night.sent.length, 0, "nothing sent before 23:00");
+night.run({ topic: "nightly", payload: 0 });
+assert.strictEqual(night.sent.length, 1, "only the lab with people is reset");
+assert.strictEqual(night.sent[0].topic, "cse464/sim/sim01/cmd/reset");
+assert.deepStrictEqual(JSON.parse(night.sent[0].payload), { count: 0 });
+assert.strictEqual(night.sent[0].retain, false);
+console.log("nightly_reset: ok");
 
 // sim01 stays offline (alert expected); lab301 comes back before the delay (no alert).
 const off = instance("offline");

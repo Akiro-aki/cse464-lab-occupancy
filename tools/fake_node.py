@@ -13,7 +13,7 @@ the real lab301 data, and the student app marks it "SIMULATED". Never use its da
 Examples:
   python tools/fake_node.py --dry-run                      # print what it would send, no broker needed
   MQTT_PASS_SIM=... python tools/fake_node.py              # TLS to localhost:8883 with certs/out/ca.crt
-  python tools/fake_node.py --presence-only                # act like a PIR-only node: no count
+  python tools/fake_node.py --presence-only                # act like a presence-only node: no count
   python tools/fake_node.py --hot --capacity 3             # warm and small, to trigger the fan rule
   python tools/fake_node.py --manual                       # YOU type who walks in/out (see MANUAL_HELP)
 
@@ -149,7 +149,7 @@ class FakeNode:
     def someone_walks(self):
         """One random crossing. More likely to enter when the lab is empty, to leave when it is full."""
         if self.args.presence_only:
-            # A PIR only sees "motion / no motion"; flip between occupied and vacant now and then.
+            # A presence-only sensor only sees "someone / nobody"; flip between occupied and vacant now and then.
             if random.random() < 0.3:
                 self.set_presence(not self.occupied)
             return
@@ -310,7 +310,7 @@ def main():
     parser.add_argument("--lab", default="sim01", help="topic level 3 (default 'sim01')")
     parser.add_argument("--capacity", type=int, default=25, help="starting capacity (default 25)")
     parser.add_argument("--presence-only", action="store_true",
-                        help="behave like a PIR-only node: occupied/vacant, no count, no door events")
+                        help="behave like a presence-only node: occupied/vacant, no count, no door events")
     parser.add_argument("--hot", action="store_true", help="start at 29 °C so the fan rule can trigger")
     parser.add_argument("--env-every", type=float, default=10.0, help="seconds between env readings (default 10)")
     parser.add_argument("--walk-every", type=float, default=4.0, help="average seconds between crossings (default 4)")

@@ -11,7 +11,6 @@ Versions are the ones PlatformIO and pip actually resolved on 2026-12-04. Re-che
 | PlatformIO `espressif32` platform | 6.9.0 | Apache-2.0 | all firmware | https://github.com/platformio/platform-espressif32 |
 | Arduino core for ESP32 (`framework-arduinoespressif32`) | 2.0.17 (IDF 4.4) | LGPL-2.1 | all firmware (Wire, Preferences, analogReadMilliVolts) | https://github.com/espressif/arduino-esp32 |
 | ESP-IDF `esp-mqtt` (`mqtt_client.h`), `esp-tls`, mbedTLS | bundled with IDF 4.4 | Apache-2.0 | door-node MQTT/TLS (Phase 2) | https://github.com/espressif/esp-mqtt |
-| SparkFun VL53L1X 4m Laser Distance Sensor | 1.2.12 | MIT | tof_single, tof_two_zone, lab_demo, door-node | https://github.com/sparkfun/SparkFun_VL53L1X_Arduino_Library |
 | Adafruit BME280 Library | 2.3.0 | BSD | bme280, mq135, door-node | https://github.com/adafruit/Adafruit_BME280_Library |
 | Adafruit Unified Sensor | 1.1.15 | Apache-2.0 | dependency of BME280 | https://github.com/adafruit/Adafruit_Sensor |
 | Adafruit BusIO | 1.17.4 | MIT | dependency of BME280 | https://github.com/adafruit/Adafruit_BusIO |
@@ -24,7 +23,7 @@ _Phase 2 adds ArduinoJson; Phase 4 adds Adafruit INA219. Add their rows when the
 
 | What | Where in our code | Source |
 |---|---|---|
-| Two-zone ROI centres 167/231 and the 8×16 ROI for people counting | `config.h` `TOF_CENTER_A/B`, `TOF_ROI_*` | ST VL53L1X people-counting application note and reference code (search "VL53L1X people counting" on st.com). **Write the exact document number in the report.** |
+| HC-SR501 behaviour: repeat-trigger jumper (H), hold time adjustable from about 3 s, ~2.5 s blocking time after OUT drops, 4.5–20 V supply with a 3.3 V output, ~60 s settling after power-up | `config.h` `PIR_HOLD_MS`, `pir` sketch, plan §4.6, `docs/wiring.md` | HC-SR501 PIR motion detector datasheet (as distributed by module sellers, e.g. the "HC-SR501 PIR MOTION DETECTOR" sheet) and Adafruit's "PIR Motion Sensor" guide, https://learn.adafruit.com/pir-passive-infrared-proximity-motion-sensor. **Our `PIR_HOLD_MS` must be replaced by the value measured on our own modules.** |
 | MQ-135 curve fit `ppm = a·(Rs/R0)^b`, a = 116.6020682, b = −2.769034857 | `config.h` `MQ_CURVE_A/B`, `AirQuality.cpp` | G. Krocker, *MQ135* Arduino library, https://github.com/GeorgK/MQ135 (GPL-3.0; only the numeric constants are used, no code copied) |
 | MQ-135 temperature/humidity correction constants | `AirQuality.cpp` `correctionFactor()` | same MQ135 library (derived from the Hanwei MQ-135 datasheet curves) |
 | MQ-135 load-resistor relation Rs = RL·(Vc − V)/V | `AirQuality.cpp` | Hanwei MQ-135 datasheet (standard voltage-divider relation) |
@@ -32,11 +31,8 @@ _Phase 2 adds ArduinoJson; Phase 4 adds Adafruit INA219. Add their rows when the
 | Node-RED settings: `adminAuth` with custom `users`/`authenticate` functions, `httpNodeMiddleware`, Dashboard 2.0 `dashboard.middleware`, `credentialSecret`, `${ENV}` in credentials | `backend/nodered/settings.js`, `flows_cred.json` | Node-RED documentation, "Securing Node-RED" and "Using environment variables", https://nodered.org/docs/user-guide/runtime/securing-node-red ; Dashboard 2.0 `dashboard.ioMiddleware` setting, read from its source (`nodes/config/ui_base.js`) |
 | Grafana provisioning file format, Flux queries (`aggregateWindow`, `fill(usePrevious)`, `date.hour`, `timezone.location`) | `backend/grafana/` | Grafana docs "Provision Grafana", https://grafana.com/docs/grafana/latest/administration/provisioning/ ; InfluxData Flux docs, https://docs.influxdata.com/flux/ |
 | ~420 ppm outdoor CO₂ baseline for R₀ calibration | `config.h` `MQ_CLEAN_AIR_PPM` | NOAA Global Monitoring Laboratory, atmospheric CO₂ trends, https://gml.noaa.gov/ccgg/trends/ |
-| ADC1-only while Wi-Fi is on; GPIO34 input-only; RTC pins for ext0 wake; ~10 µA deep sleep | `config.h`, plan §5 / §10 | Espressif *ESP32 Series Datasheet* and ESP-IDF *Sleep Modes* / *ADC* guides |
-| VL53L1X long mode ≥ 33 ms timing budget; range-status codes | `tof_*` sketches | ST VL53L1X datasheet and ULD API user manual |
+| ADC1-only while Wi-Fi is on; GPIO34 input-only; RTC pins (GPIO27, GPIO13) for ext0/ext1 wake; strapping pins to avoid; ~10 µA deep sleep | `config.h`, plan §5 / §10 | Espressif *ESP32 Series Datasheet* and ESP-IDF *Sleep Modes* / *ADC* guides |
 | WS2812 300–500 Ω series resistor and bulk capacitor | `docs/wiring.md` | Adafruit NeoPixel Überguide, "Best Practices" |
-| `setROI()` forces the centre to 199 for ROIs > 10 SPADs, so the centre must be written to register 0x007F separately | `tof_two_zone`, `config.h` note | Found by reading `VL53L1X_SetROI()` in the SparkFun library (`st_src/vl53l1x_class.cpp`); ST's people-counting reference also sets the centre separately |
-| VL53L1X register map used by the Wokwi model (model ID, mode start, interrupt polarity/status, ROI, range status/result, offset format) | `sim/wokwi/chips/vl53l1x.chip.c` | ST VL53L1X ULD API as shipped in the SparkFun library (`st_src/vl53l1x_class.h/.cpp`) |
 | BME280 register map, compensation formulas (floating-point, datasheet §8.1) and the example calibration coefficients | `sim/wokwi/chips/bme280.chip.c` | Bosch Sensortec *BME280 datasheet*; checked against the Adafruit library's integer formulas in `test_chips.mjs` |
 
 ## 3. Simulation
@@ -48,6 +44,7 @@ _Phase 2 adds ArduinoJson; Phase 4 adds Adafruit INA219. Add their rows when the
 | ESP32 DevKitC v4 board definition (pin names) | — | — | `diagram.json` pin names checked against it | https://github.com/wokwi/wokwi-boards |
 | clang / wasm-ld (LLVM) | system | Apache-2.0 with LLVM exception | compiling chips to WebAssembly | https://llvm.org |
 | Node.js | system | MIT | `test_chips.mjs` | https://nodejs.org |
+| Wokwi for VS Code RFC2217 serial server (`rfc2217ServerPort`) | current | as Wokwi above | `wokwi_tool.py select`, `tools/wokwi_bridge.py` | https://docs.wokwi.com/vscode/project-config ; Private IoT Gateway / `host.wokwi.internal` (paid, not used): https://docs.wokwi.com/guides/esp32-wifi |
 
 ## 4. Back end and tools
 Back-end versions are the pinned tags in `backend/docker-compose.yml` and `backend/nodered/Dockerfile` (2026-12-11). _Phases 4–5 add Wireshark and the analysis tools._
@@ -65,6 +62,7 @@ Back-end versions are the pinned tags in `backend/docker-compose.yml` and `backe
 | Docker Engine + Docker Compose | system | Apache-2.0 | running the stack | https://docs.docker.com/compose/ |
 | OpenSSL | system | Apache-2.0 | `certs/make_certs.sh` (CA + server certificate) | https://www.openssl.org |
 | paho-mqtt (Python) | 2.2.0 | EPL-2.0 / EDL-1.0 | tools/ | https://github.com/eclipse-paho/paho.mqtt.python |
+| pyserial (Python) | 3.5 | BSD-3-Clause | `tools/wokwi_bridge.py` (`serial_for_url` with `rfc2217://`) | https://github.com/pyserial/pyserial |
 | matplotlib | 3.11.2 | PSF-based (matplotlib licence) | tools/ plots | https://matplotlib.org |
 | NumPy | 2.5.5 | BSD-3-Clause | tools/ | https://numpy.org |
 | PlatformIO Core | 6.2.0 | Apache-2.0 | build system | https://platformio.org |
@@ -90,5 +88,9 @@ The handout requires citing AI assistants. Suggested reference: *Anthropic, "Cla
 | 2026-12-11 | Claude Code (Claude Opus 5.5) | Student web app `backend/student-app/` (index.html, style.css, app.js, config.example.js; mqtt.js vendored, not written by AI); `tools/fake_node.py`; plan §3/§7.2/§8/§8.5/§9/§13/§14/§16, README §4, walkthrough §6 | |
 | 2026-12-11 | Claude Code (Claude Opus 5.5) | Live-test fixes: staff-dashboard login via `dashboard.middleware`, stale fan reports in the ventilation rule, private Mosquitto password/ACL files, student page on port 8090; `fake_node.py --manual` and simulated buzzer rule | |
 | 2026-12-11 | Claude Code (Claude Opus 5.5) | Portability for other machines: `.gitattributes` (LF), portable `setup.sh` (awk), Node-RED `user:` from `NODERED_UID`; `docs/backend-guide.md` (setup and operation guide) | |
+| 2026-12-11 | Claude Code (Claude Opus 5.5) | Switch from the VL53L1X ToF to two PIRs (team decision): `config.h` PIR pins/timing and `static_assert`; `pir` bring-up rewritten for both PIRs + `DoorCounter`; `lab_demo` counts from two Wokwi PIRs, auto-reset removed; `tof_*` envs, the VL53L1X Wokwi chip and its tests removed; new PIR-timing unit tests; Node-RED *nightly reset* rule + test (replaces the dropped R8(c)); plan §2–§6/§8.3/§9–§17, README, `docs/wiring.md`, `sim/wokwi/README.md`, walkthrough, backend guide | |
+| 2026-12-11 | Claude Code (Claude Opus 5.5) | Wokwi simulation → back end over the serial port: `tools/wokwi_bridge.py`; `lab_demo` `@mqtt` output, `fan on/off/auto` and bridge heartbeat; `rfc2217ServerPort` in `wokwi_tool.py`; `pyserial` in `tools/requirements.txt`; sim/wokwi README section, backend guide §3.1b, README, walkthrough §4b | |
+| 2026-12-11 | Claude Code (Claude Opus 5.5) | Adjustable fan rule (team request): Node-RED *read fan rule*, *fan rule command*, *set fan rule (admin)* inject, dashboard boxes + *show fan rule*; ventilation rule takes per-lab `on_c` / `busy_pct`; tests; `cmd/fan_rule` in plan §7.2/§8.3; `FAN_BUSY_PERCENT` in `config.h`; `lab_demo` `fanrule` command and bridge translation; bridge "simulation paused" warning; backend guide, Wokwi README, walkthrough | |
+| 2026-12-11 | Claude Code (Claude Opus 5.5) | README "Run everything: step by step" guide; plan §4.1/§4.5 prices re-checked (Electra product pages, Makers via search results) and totals recalculated; doc consistency pass for the adjustable fan rule | |
 
 Rule for the team: a file listed here is **not done** until a named member has read it, can explain every line, and has tested it on hardware or with the native tests.

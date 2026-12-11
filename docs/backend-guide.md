@@ -17,7 +17,7 @@ staff dashboard), InfluxDB (history), Grafana (history charts), and nginx (serve
 | **Docker** with Compose v2 (`docker compose version` works) | Docker Engine + compose plugin. Add yourself to the `docker` group (`sudo usermod -aG docker $USER`, then log out and in) and start it (`sudo systemctl start docker`) | Docker Desktop | Docker Desktop (WSL 2 backend) |
 | **A bash shell** for the two setup scripts | built in | built in | **Git Bash** (installed with Git for Windows) or WSL. Run every command below in it |
 | **OpenSSL** (`openssl version`) | usually installed | built in (LibreSSL is fine) | comes with Git Bash |
-| **Python 3.10+** with a venv, for the simulated node | `python3 -m venv .venv && .venv/bin/pip install paho-mqtt` | same as Linux | `python -m venv .venv && .venv/Scripts/pip install paho-mqtt` |
+| **Python 3.10+** with a venv, for the simulated node | `python3 -m venv .venv && .venv/bin/pip install paho-mqtt pyserial` | same as Linux | `python -m venv .venv && .venv/Scripts/pip install paho-mqtt pyserial` |
 | Node.js (optional, only for `node backend/tests/test_flows.js`) | any recent | any recent | any recent |
 
 The full `pip install -r tools/requirements.txt` (README §1) also works; it additionally installs PlatformIO for the firmware.
@@ -93,8 +93,15 @@ Walking into a lab that is **already full** prints `BEEP BEEP BEEP` and reports 
 | *(no `--manual`)* | people walk in and out at random (`--walk-every 4` seconds on average) |
 | `--capacity 5` | make Full easy to reach (default 25) |
 | `--hot` | start at 29 °C so the ventilation rule can switch the fan on |
-| `--presence-only` | act like a PIR-only node: occupied/vacant, no count (in manual mode `i` = occupied, `o` = vacant) |
+| `--presence-only` | act like a presence-only node: occupied/vacant, no count (in manual mode `i` = occupied, `o` = vacant) |
 | `--dry-run` | print the messages without connecting (no Docker needed) |
+
+### 3.1b Or feed it from the Wokwi simulation
+The `lab_demo` simulation (two PIRs you click, temperature and air sliders, capacity slider) can feed the back end too, through its serial port: start it in VS Code, then run `tools/wokwi_bridge.py` from the repo root:
+```bash
+MQTT_PASS_SIM=$(grep '^MQTT_PASS_SIM=' backend/.env | cut -d= -f2) .venv/bin/python tools/wokwi_bridge.py
+```
+It publishes under `cse464/sim/wokwi01/…` (so it can run next to `fake_node.py`) and passes the dashboard's capacity, reset and fan commands back into the simulation. Full steps and what to expect: [sim/wokwi/README.md, "Connect the simulation to the back end"](../sim/wokwi/README.md#connect-the-simulation-to-the-back-end). Synthetic data, like `fake_node.py`.
 
 ### 3.2 Student web app: `http://<IP>:8090`
 No login. Works on any phone on the same Wi-Fi. One card per lab with Free / Almost full / Full (or Empty / In use for a presence-only sensor), students inside, temperature, humidity and air quality. A banner appears when the node is offline or asleep, or the data is older than 60 s. The dot at the top shows the connection to the broker.
@@ -106,12 +113,17 @@ Log in with `DASHBOARD_USER` / `DASHBOARD_PASSWORD` from `backend/.env` (`cat ba
 |---|---|
 | People inside, Status, Door node | live values for one lab |
 | Temperature / Humidity / Air gauges | live env readings |
-| **Fan mode: Auto / On / Off** | Auto = the back-end rule decides (on above 28 °C when more than 80% full, off below 27 °C or when it empties). On/Off = manual override; the rule stays quiet until you press Auto |
+| **Fan mode: Auto / On / Off** | Auto = the back-end rule decides (by default on above 28 °C when more than 80% full, off below 27 °C or when it empties). On/Off = manual override; the rule stays quiet until you press Auto |
+| **Fan rule** (two boxes, type a number, press Enter) | *Fan on above (°C)*: 15–40. *…when more than (%) full*: 0–100, **0 = temperature only**. The line above the boxes shows the rule in words. Sent as the retained `cmd/fan_rule`, so it survives restarts; the fan reacts at once if the new rule says so |
 | **Capacity** (type a number, press Enter) | sends `cmd/capacity` to the node (retained, so a rebooting node gets it back) |
 | **Reset count to 0** | sends `cmd/reset`; use it when the count has drifted |
 | Red pop-up | a door node has been offline for more than 2 minutes |
 
-The dashboard shows **one lab**, set by `DASHBOARD_LAB` in `backend/.env` (default `eng2/lab301`, the real node). To watch the simulated node, add `DASHBOARD_LAB=sim/sim01` to `.env` and run `docker compose up -d nodered`. Remove the line before the demo.
+**Admin, from the Node-RED editor** (`http://<IP>:1880`, admin login): in the **Rules** tab, double-click the inject node *set fan rule (admin)*, edit its JSON (`{"lab":"eng2/lab301","on_c":28,"busy_pct":80}`; any lab, not just the dashboard's), close it, and click its button. No Deploy needed for a one-off change.
+
+The door PIRs can't see people sitting inside, so the count can drift. Besides this button, Node-RED resets every lab that still reports people **every night at 23:00** (Rules tab, *nightly reset*; the time is set in the "every night 23:00" inject node). To try it without waiting, open the Node-RED editor and click that inject node's button.
+
+The dashboard shows **one lab**, set by `DASHBOARD_LAB` in `backend/.env` (default `eng2/lab301`, the real node). To watch the simulated node, add `DASHBOARD_LAB=sim/sim01` (or `sim/wokwi01` for the Wokwi simulation) to `.env` and run `docker compose up -d nodered`. Remove the line before the demo.
 
 ### 3.4 Grafana (history): `http://localhost:3000`
 Log in with `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD`. Open **Dashboards → Lab occupancy → Lab occupancy: history** and pick the lab at the top (`sim01` or `lab301`). Panels: occupancy, temperature + people + fan (shows the fan rule working), air vs. people, busy hours (last 7 days).
@@ -120,7 +132,7 @@ Log in with `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD`. Open **Dashboards �
 Log in with `NODERED_ADMIN_USER` / `NODERED_ADMIN_PASSWORD`. Three tabs: **1 Ingest**, **2 Rules**, **3 Staff dashboard**.
 - After changing a flow, press **Deploy**. Node-RED saves it to `backend/nodered/flows.json`, which is the file to commit. Then run `node backend/tests/test_flows.js`.
 - **Never type a real password into a node's credentials.** They contain `${MQTT_PASS_NODERED}` and `${INFLUX_TOKEN}`, which Node-RED fills in from `.env`. `flows_cred.json` is committed unencrypted because it only holds those references.
-- Rule thresholds (28 / 27 °C, 80%, 2 min) are environment variables in `docker-compose.yml`. Keep them equal to `config.h`.
+- Rule thresholds (28 / 27 °C, 80%, 2 min) are environment variables in `docker-compose.yml`. Keep them equal to `config.h`. The fan numbers are only **defaults**: once staff set a lab's fan rule on the dashboard, the retained `cmd/fan_rule` message wins (clear it with an empty retained publish to go back to the defaults).
 
 ### 3.6 Everyday commands (run in `backend/`)
 | Task | Command |
@@ -156,10 +168,10 @@ If the laptop's IP changes (new network, hotspot), re-run `./setup.sh <new IP>` 
 
 ```
  SENSORS & ACTUATORS          DOOR NODE              NETWORK             LAPTOP (Docker)                     PEOPLE
- VL53L1X ToF ─┐ I2C                                                     ┌─ Mosquitto (broker) ─┐
- BME280 ──────┤ GPIO21/22                                               │   :8883 TLS  ◄───────┼── door node
- MQ-135 ── ADC GPIO34 ──┐                                               │   :9001 WebSockets ──┼──► student phones
- PIR ───── GPIO27 ──────┼──►  ESP32  ◄══ Wi-Fi ══►  lab AP / hotspot ══►│   :1883 (internal) ──┼─┐
+ PIR A (out) ─ GPIO27 ──┐                                               ┌─ Mosquitto (broker) ─┐
+ PIR B (in) ── GPIO13 ──┤                                               │   :8883 TLS  ◄───────┼── door node
+ BME280 ── I2C 21/22 ───┤                                               │   :9001 WebSockets ──┼──► student phones
+ MQ-135 ── ADC GPIO34 ──┼──►  ESP32  ◄══ Wi-Fi ══►  lab AP / hotspot ══►│   :1883 (internal) ──┼─┐
  LED ring ◄─ GPIO18 ────┤   counting,                                   └──────────────────────┘ │
  Buzzer ◄─── GPIO25 ────┤   sign and                                     Node-RED :1880 ◄────────┘──► staff dashboard
  Relay/fan ◄ GPIO26 ────┘   buzzer rules                                   ▼ checks, stores, fan rule
@@ -167,7 +179,7 @@ If the laptop's IP changes (new network, hotspot), re-run `./setup.sh <new IP>` 
                                                                          nginx :8090 ──► student page files
 ```
 
-1. **Sensors → ESP32 (wires, plan §5):** ToF and BME280 on the I2C bus (GPIO21/22), MQ-135 through a voltage divider into the ADC (GPIO34), PIR on GPIO27. Outputs: LED ring GPIO18, buzzer GPIO25 via an NPN transistor, fan relay GPIO26. One common GND, 5 V / 2 A supply.
+1. **Sensors → ESP32 (wires, plan §5):** two door PIRs, A (outside) on GPIO27 and B (inside) on GPIO13, BME280 on the I2C bus (GPIO21/22), MQ-135 through a voltage divider into the ADC (GPIO34). Outputs: LED ring GPIO18, buzzer GPIO25 via an NPN transistor, fan relay GPIO26. One common GND, 5 V / 2 A supply.
 2. **ESP32 → laptop:** the same Wi-Fi network. MQTT over TLS to `<IP>:8883` as user `lab301-node`. The ESP32 checks the broker's certificate against our CA. Counting, the sign and the buzzer run **on the ESP32**, so the door keeps working without Wi-Fi.
 3. **Inside the laptop:** Mosquitto passes every message to Node-RED (internal port 1883). Node-RED checks it, stores it in InfluxDB, runs the fan rule, and sends `cmd/fan` back through Mosquitto to the ESP32.
 4. **Laptop → people:** phones load the page from nginx (:8090), then connect **directly to Mosquitto over WebSockets (:9001)** as the read-only `student` user. Staff use the Node-RED dashboard (:1880) and Grafana (:3000).
