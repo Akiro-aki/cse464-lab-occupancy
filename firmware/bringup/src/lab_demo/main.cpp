@@ -45,6 +45,15 @@ int count = 0;
 int capacity = CAPACITY_DEFAULT;
 int lastSliderCapacity = 0;  // the slider only takes over once it is moved, so "cap N" sticks
 
+// The lab_usb env (platformio.ini) runs this sketch on the REAL board, talking to the back end over USB.
+// There, GPIO35 has no slider wired to it: a floating ADC pin reads noise and would change the capacity
+// dozens of times a second. So the real board only takes the capacity from "cap N" / the dashboard.
+#ifdef REAL_BOARD
+constexpr bool USE_CAPACITY_SLIDER = false;
+#else
+constexpr bool USE_CAPACITY_SLIDER = true;
+#endif
+
 bool fanOn = false;
 bool fanAuto = false;         // true after "fan auto": the node applies the fan rule even with the back end
 float fanOnC = FAN_HOT_C;     // fan rule settings: defaults from config.h, changed by "fanrule <C> <%>"
@@ -625,10 +634,12 @@ void loop() {
   if (wasPressed(exitButton)) personExits();
 
   // Only react when the slider moves (Wokwi's ADC has no noise, so any change is a real move).
-  int slider = readSliderCapacity();
-  if (slider != lastSliderCapacity) {
-    lastSliderCapacity = slider;
-    setCapacity(slider);
+  if (USE_CAPACITY_SLIDER) {
+    int slider = readSliderCapacity();
+    if (slider != lastSliderCapacity) {
+      lastSliderCapacity = slider;
+      setCapacity(slider);
+    }
   }
 
   if (Serial.available()) handleCommand(Serial.readStringUntil('\n'));

@@ -154,6 +154,7 @@ pio run -e i2c_scan -t upload && pio device monitor      # Ctrl+C to quit the mo
 | `rgb_led` | RGB LED: red GPIO18, green GPIO19, blue GPIO23 | Red, green, blue alone (the LED must match each printed line), then green → amber → red → purple |
 | `buzzer` | Buzzer on GPIO25 | One chirp, then 3 beeps, repeating |
 | `fan` | Fan stand-in LED on GPIO26 (later the relay) | `fan ON  (GPIO26 = HIGH)  -> fan LED should be lit`, toggles every 3 s |
+| `lab_usb` | The whole node, linked to the back end **over USB** (until the Phase 2 Wi-Fi firmware) | Flash it, then run `MQTT_PASS_SIM=$(grep '^MQTT_PASS_SIM=' backend/.env \| cut -d= -f2) .venv/bin/python tools/wokwi_bridge.py --serial /dev/ttyUSB0 --echo serial.log`; `tail -f serial.log` in another terminal is the serial monitor. The staff dashboard shows the count, temperature, humidity and fan live. Bench monitoring only: the bridge stamps `ts`, so it is not report data |
 
 Calibration values found here (PIR hold time and A/B order, fan output polarity) go into `firmware/door-node/include/config.h`. See **[docs/wiring.md](docs/wiring.md)** for the gotchas.
 

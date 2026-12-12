@@ -29,7 +29,7 @@ constexpr int PIN_FAN    = 26;
 // HC-SR501 settings: jumper on "H" (repeat trigger: OUT stays HIGH while there is motion) and the time pot
 // fully anticlockwise. PIR_HOLD_MS is how long OUT stays HIGH after the last motion: measure it with the
 // pir bring-up env ("OUT was HIGH for ... s" after a quick wave) and write the value here.
-constexpr uint32_t PIR_HOLD_MS = 3000;
+constexpr uint32_t PIR_HOLD_MS = 1100;  // measured 2026-12-12 on our two HC-SR501s: 1.08-1.14 s
 // If walking IN shows B before A in the pir bring-up env, the sensors are swapped: set this to true.
 constexpr bool     PIR_SWAP_AB = false;
 // The PIR pins are read every DOOR_SAMPLE_PERIOD_MS. A zone only counts as occupied after
