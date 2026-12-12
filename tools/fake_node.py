@@ -100,16 +100,13 @@ class FakeNode:
 
     def publish_env(self):
         people = self.count if not self.args.presence_only else (5 if self.occupied else 0)
-        # People warm the room and raise CO2; the fan cools it down. Plus a little noise.
+        # People warm the room; the fan cools it down. Plus a little noise.
         self.temp_c += 0.03 * people - (0.25 if self.fan_on else 0.02) + random.uniform(-0.05, 0.05)
         self.temp_c = max(20.0, min(35.0, self.temp_c))
-        aq_ppm = 450 + 60 * people + random.uniform(-20, 20)
         self.publish("env", {
             "t": round(self.temp_c, 2),
             "rh": round(45 + random.uniform(-2, 2), 1),
             "p": round(1010 + random.uniform(-1, 1), 1),
-            "aq_ppm": round(aq_ppm),
-            "aq_raw": round(1200 + aq_ppm / 2),
             "ts": now_ms(),
         }, qos=0, retain=True)
 

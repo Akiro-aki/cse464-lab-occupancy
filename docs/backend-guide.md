@@ -97,14 +97,14 @@ Walking into a lab that is **already full** prints `BEEP BEEP BEEP` and reports 
 | `--dry-run` | print the messages without connecting (no Docker needed) |
 
 ### 3.1b Or feed it from the Wokwi simulation
-The `lab_demo` simulation (two PIRs you click, temperature and air sliders, capacity slider) can feed the back end too, through its serial port: start it in VS Code, then run `tools/wokwi_bridge.py` from the repo root:
+The `lab_demo` simulation (two PIRs you click, temperature slider, capacity slider) can feed the back end too, through its serial port: start it in VS Code, then run `tools/wokwi_bridge.py` from the repo root:
 ```bash
 MQTT_PASS_SIM=$(grep '^MQTT_PASS_SIM=' backend/.env | cut -d= -f2) .venv/bin/python tools/wokwi_bridge.py
 ```
 It publishes under `cse464/sim/wokwi01/…` (so it can run next to `fake_node.py`) and passes the dashboard's capacity, reset and fan commands back into the simulation. Full steps and what to expect: [sim/wokwi/README.md, "Connect the simulation to the back end"](../sim/wokwi/README.md#connect-the-simulation-to-the-back-end). Synthetic data, like `fake_node.py`.
 
 ### 3.2 Student web app: `http://<IP>:8090`
-No login. Works on any phone on the same Wi-Fi. One card per lab with Free / Almost full / Full (or Empty / In use for a presence-only sensor), students inside, temperature, humidity and air quality. A banner appears when the node is offline or asleep, or the data is older than 60 s. The dot at the top shows the connection to the broker.
+No login. Works on any phone on the same Wi-Fi. One card per lab with Free / Almost full / Full (or Empty / In use for a presence-only sensor), students inside, temperature and humidity. A banner appears when the node is offline or asleep, or the data is older than 60 s. The dot at the top shows the connection to the broker.
 
 ### 3.3 Staff dashboard: `http://<IP>:1880/dashboard`
 Log in with `DASHBOARD_USER` / `DASHBOARD_PASSWORD` from `backend/.env` (`cat backend/.env`).
@@ -171,20 +171,20 @@ If the laptop's IP changes (new network, hotspot), re-run `./setup.sh <new IP>` 
  PIR A (out) ─ GPIO27 ──┐                                               ┌─ Mosquitto (broker) ─┐
  PIR B (in) ── GPIO13 ──┤                                               │   :8883 TLS  ◄───────┼── door node
  BME280 ── I2C 21/22 ───┤                                               │   :9001 WebSockets ──┼──► student phones
- MQ-135 ── ADC GPIO34 ──┼──►  ESP32  ◄══ Wi-Fi ══►  lab AP / hotspot ══►│   :1883 (internal) ──┼─┐
- LED ring ◄─ GPIO18 ────┤   counting,                                   └──────────────────────┘ │
+ RGB LED ◄ GPIO18/19/23 ┼──►  ESP32  ◄══ Wi-Fi ══►  lab AP / hotspot ══►│   :1883 (internal) ──┼─┐
+                        │   counting,                                   └──────────────────────┘ │
  Buzzer ◄─── GPIO25 ────┤   sign and                                     Node-RED :1880 ◄────────┘──► staff dashboard
- Relay/fan ◄ GPIO26 ────┘   buzzer rules                                   ▼ checks, stores, fan rule
+ Fan LED ◄── GPIO26 ────┘   buzzer rules                                   ▼ checks, stores, fan rule
                                                                          InfluxDB ──► Grafana :3000
                                                                          nginx :8090 ──► student page files
 ```
 
-1. **Sensors → ESP32 (wires, plan §5):** two door PIRs, A (outside) on GPIO27 and B (inside) on GPIO13, BME280 on the I2C bus (GPIO21/22), MQ-135 through a voltage divider into the ADC (GPIO34). Outputs: LED ring GPIO18, buzzer GPIO25 via an NPN transistor, fan relay GPIO26. One common GND, 5 V / 2 A supply.
+1. **Sensors → ESP32 (wires, plan §5):** two door PIRs, A (outside) on GPIO27 and B (inside) on GPIO13, BME280 on the I2C bus (GPIO21/22). Outputs: RGB LED GPIO18/19/23, buzzer GPIO25 via an NPN transistor, fan on GPIO26 (a stand-in LED for now, later the relay). One common GND, 5 V / 2 A supply.
 2. **ESP32 → laptop:** the same Wi-Fi network. MQTT over TLS to `<IP>:8883` as user `lab301-node`. The ESP32 checks the broker's certificate against our CA. Counting, the sign and the buzzer run **on the ESP32**, so the door keeps working without Wi-Fi.
 3. **Inside the laptop:** Mosquitto passes every message to Node-RED (internal port 1883). Node-RED checks it, stores it in InfluxDB, runs the fan rule, and sends `cmd/fan` back through Mosquitto to the ESP32.
 4. **Laptop → people:** phones load the page from nginx (:8090), then connect **directly to Mosquitto over WebSockets (:9001)** as the read-only `student` user. Staff use the Node-RED dashboard (:1880) and Grafana (:3000).
 
-Example: someone walks in. The ESP32 counts +1 and updates the ring, then publishes `door/event` + `occupancy`. Mosquitto delivers it at the same moment to Node-RED (stores it, re-checks the fan rule) and to every open student page (the card updates).
+Example: someone walks in. The ESP32 counts +1 and updates the LED, then publishes `door/event` + `occupancy`. Mosquitto delivers it at the same moment to Node-RED (stores it, re-checks the fan rule) and to every open student page (the card updates).
 
 ---
 

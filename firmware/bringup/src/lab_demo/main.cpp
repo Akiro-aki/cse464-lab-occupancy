@@ -9,7 +9,6 @@
 //   - Fan (plan §8.3): on when the lab is hotter than 28 °C AND over 80% full; off when it cools below
 //     27 °C OR people leave (hysteresis). Both numbers can be changed from the staff dashboard
 //     (cmd/fan_rule, typed in by the bridge as "fanrule 29.5 0"; 0 % = temperature only).
-//     Air quality is measured and shown but does not drive the fan.
 //     With no back end the node runs this rule itself; with the back end connected, Node-RED decides
 //     and the node obeys cmd/fan (plan §7.2 "fan arbitration").
 //   - Back end (optional): tools/wokwi_bridge.py reads this serial port through Wokwi's RFC2217 server
@@ -23,23 +22,19 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include <Adafruit_BME280.h>
-#include <Adafruit_NeoPixel.h>
-#include "AirQuality.h"
 #include "DoorCounter.h"
 #include "config.h"
 
-// Sim only, so you don't wait for real-life times: air read every 2 s instead of every 10 s
+// Sim only, so you don't wait for real-life times: BME280 read every 2 s instead of every 10 s
 // (ENV_PERIOD_MS), so the fan reacts within seconds.
 constexpr uint32_t DEMO_ENV_PERIOD_MS = 2000;
 constexpr uint32_t DEBOUNCE_MS = 30;
 // Only print an air line when the reading changes this much, so the log isn't flooded.
 constexpr float AIR_PRINT_STEP_C = 0.5f;
-constexpr float AIR_PRINT_STEP_PPM = 25.0f;
 // The bridge types "bridge on" every 10 s. Three missed heartbeats = the back end is gone, and the node
 // takes the fan rule back (the real firmware waits 60 s for the broker, plan §6.4; shorter here for the demo).
 constexpr uint32_t DEMO_BRIDGE_TIMEOUT_MS = 30000;
 
-Adafruit_NeoPixel ring(LED_COUNT, PIN_LED, NEO_GRB + NEO_KHZ800);
 Adafruit_BME280 bme;
 bool haveBme = false;
 door::DoorCounter counter(DOOR_DEBOUNCE_SAMPLES, DOOR_CROSSING_TIMEOUT_MS);
@@ -50,6 +45,15 @@ int count = 0;
 int capacity = CAPACITY_DEFAULT;
 int lastSliderCapacity = 0;  // the slider only takes over once it is moved, so "cap N" sticks
 
+// The lab_usb env (platformio.ini) runs this sketch on the REAL board, talking to the back end over USB.
+// There, GPIO35 has no slider wired to it: a floating ADC pin reads noise and would change the capacity
+// dozens of times a second. So the real board only takes the capacity from "cap N" / the dashboard.
+#ifdef REAL_BOARD
+constexpr bool USE_CAPACITY_SLIDER = false;
+#else
+constexpr bool USE_CAPACITY_SLIDER = true;
+#endif
+
 bool fanOn = false;
 bool fanAuto = false;         // true after "fan auto": the node applies the fan rule even with the back end
 float fanOnC = FAN_HOT_C;     // fan rule settings: defaults from config.h, changed by "fanrule <C> <%>"
@@ -59,9 +63,7 @@ void updateFan();  // declared early: count changes call it, it is defined in th
 float lastTempC = NAN;
 float lastRh = NAN;
 float lastHpa = NAN;
-float lastPpm = NAN;
 float printedTempC = NAN;     // what the log last showed
-float printedPpm = NAN;
 
 uint32_t lastBridgeAt = 0;     // when the bridge last said "bridge on" (0 = never)
 bool bridgeWasOnline = false;  // to notice when the back end connects or disappears
@@ -192,7 +194,6 @@ void sendEnv() {
   addField(json, sizeof json, "t", lastTempC, 2);
   addField(json, sizeof json, "rh", lastRh, 1);
   addField(json, sizeof json, "p", lastHpa, 1);
-  addField(json, sizeof json, "aq_ppm", lastPpm, 0);
   if (strlen(json) == 1) return;     // nothing measured: no message
   json[strlen(json) - 1] = '}';      // the last comma becomes the closing brace
   sendMqtt("env", json);
@@ -242,9 +243,9 @@ void printPanel() {
   snprintf(text, sizeof text, "students : %d / %d   sign %s", count, capacity, signText(currentSign()));
   panelRow(text);
   if (haveBme) {
-    snprintf(text, sizeof text, "air      : %.1f C   %.0f ppm", lastTempC, lastPpm);
+    snprintf(text, sizeof text, "air      : %.1f C   %.0f %%RH", lastTempC, lastRh);
   } else {
-    snprintf(text, sizeof text, "air      : %.0f ppm (no BME280)", lastPpm);
+    snprintf(text, sizeof text, "air      : no BME280");
   }
   panelRow(text);
   snprintf(text, sizeof text, "door     : %s  PIR A %s  PIR B %s", door::stateName(counter.state()),
@@ -284,7 +285,6 @@ void printHelp() {
   Serial.println("  CAPACITY slider        lab limit, 1..40");
   Serial.printf("  BME280 slider          temperature: fan on above %.1f C when over %d%% full\r\n", fanOnC,
                 fanBusyPercent);
-  Serial.println("  MQ-135 slider          air quality: measured and shown, not used by the fan");
   Serial.println("Serial commands");
   Serial.println("  +  -  count N  cap N  reset  status  help  fan on|off|auto  fanrule <C> <%>");
   Serial.println("Back end: run tools/wokwi_bridge.py on the laptop (sim/wokwi/README.md)");
@@ -293,12 +293,21 @@ void printHelp() {
 // ---------------------------------------------------------------------------
 // Outputs
 // ---------------------------------------------------------------------------
+// The sign is one common-cathode RGB LED: analogWrite sets each leg's brightness (0-255).
+void setLed(uint8_t r, uint8_t g, uint8_t b) {
+  analogWrite(PIN_LED_R, r);
+  analogWrite(PIN_LED_G, g);
+  analogWrite(PIN_LED_B, b);
+}
+
 void showSign() {
-  uint32_t colour = ring.Color(0, 255, 0);
-  if (currentSign() == SIGN_RED) colour = ring.Color(255, 0, 0);
-  if (currentSign() == SIGN_AMBER) colour = ring.Color(255, 120, 0);
-  for (int i = 0; i < LED_COUNT; i++) ring.setPixelColor(i, colour);
-  ring.show();
+  if (currentSign() == SIGN_RED) {
+    setLed(255, 0, 0);
+  } else if (currentSign() == SIGN_AMBER) {
+    setLed(255, LED_AMBER_GREEN, 0);
+  } else {
+    setLed(0, 255, 0);
+  }
 }
 
 void beepFullWarning() {
@@ -318,8 +327,8 @@ void beepFullWarning() {
 void setFan(bool on) {
   fanOn = on;
   bool level = on;
-  if (RELAY_ACTIVE_LOW) level = !on;
-  digitalWrite(PIN_RELAY, level ? HIGH : LOW);
+  if (FAN_ACTIVE_LOW) level = !on;
+  digitalWrite(PIN_FAN, level ? HIGH : LOW);
   sendActuators(false);
 }
 
@@ -446,34 +455,20 @@ void updateDoor() {
 // ---------------------------------------------------------------------------
 // Air and fan
 // ---------------------------------------------------------------------------
-float readAirPpm(float tempC, float rh) {
-  uint32_t sum = 0;
-  for (int i = 0; i < 32; i++) sum += analogReadMilliVolts(PIN_MQ135);  // the ESP32 ADC is noisy
-  float vAo = sum / 32 / 1000.0f * MQ_DIVIDER_RATIO;
-  float rs = aq::sensorResistanceKohm(vAo, MQ_RL_KOHM, MQ_VC_VOLTS);
-  if (rs < 0) return NAN;
-  if (haveBme) rs = rs / aq::correctionFactor(tempC, rh);
-  return aq::ppmFromRs(rs, MQ_R0_KOHM, MQ_CURVE_A, MQ_CURVE_B);
-}
-
-// True when the new reading differs enough from the last printed one (or nothing was printed yet).
+// True when the temperature moved enough since the last printed line (or nothing was printed yet).
 bool airChanged() {
-  if (isnan(printedPpm) || fabsf(lastPpm - printedPpm) >= AIR_PRINT_STEP_PPM) return true;
-  if (haveBme && (isnan(printedTempC) || fabsf(lastTempC - printedTempC) >= AIR_PRINT_STEP_C)) return true;
-  return false;
+  if (!haveBme) return false;
+  return isnan(printedTempC) || fabsf(lastTempC - printedTempC) >= AIR_PRINT_STEP_C;
 }
 
 void printAirLine() {
   logStart("AIR");
-  if (haveBme) Serial.printf("%5.1f C  ", lastTempC);
-  Serial.printf("%5.0f ppm", lastPpm);
-  Serial.println();
+  Serial.printf("%5.1f C  %3.0f %%RH\r\n", lastTempC, lastRh);
   printedTempC = lastTempC;
-  printedPpm = lastPpm;
 }
 
 // Fan rule (plan §8.3): hot AND busy turns it on; cooled down OR people left turns it off.
-// The 1 °C gap between on (28) and off (27) stops the relay clicking when the room sits at 28 °C.
+// The 1 °C gap between on (28) and off (27) stops the fan flapping when the room sits at 28 °C.
 // fanOnC and fanBusyPercent start at the config.h defaults and change with "fanrule <C> <%>".
 void updateFan() {
   // With the back end connected, Node-RED runs this rule and sends cmd/fan (see commandFan below),
@@ -507,7 +502,6 @@ void updateAir() {
     lastRh = bme.readHumidity();
     lastHpa = bme.readPressure() / 100.0f;  // Pa -> hPa
   }
-  lastPpm = readAirPpm(lastTempC, lastRh);  // shown on the panel and in the log, not used by the fan
   bool changed = airChanged();
   if (changed) printAirLine();
   // To the back end every ENV_PERIOD_MS (10 s, like the real node), or at once when a slider moved.
@@ -615,16 +609,13 @@ void setup() {
   pinMode(PIN_PIR_B, INPUT_PULLDOWN);
   pinMode(PIN_BUZZER, OUTPUT);
   digitalWrite(PIN_BUZZER, LOW);
-  pinMode(PIN_RELAY, OUTPUT);
+  pinMode(PIN_FAN, OUTPUT);
   setFan(false);
-  analogSetPinAttenuation(PIN_MQ135, ADC_11db);
   analogSetPinAttenuation(PIN_SIM_CAPACITY, ADC_11db);
 
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
   Wire.setClock(I2C_CLOCK_HZ);
   haveBme = bme.begin(0x76, &Wire) || bme.begin(0x77, &Wire);
-  ring.begin();
-  ring.setBrightness(LED_BRIGHTNESS);
   lastSliderCapacity = readSliderCapacity();
   showSign();
 
@@ -643,10 +634,12 @@ void loop() {
   if (wasPressed(exitButton)) personExits();
 
   // Only react when the slider moves (Wokwi's ADC has no noise, so any change is a real move).
-  int slider = readSliderCapacity();
-  if (slider != lastSliderCapacity) {
-    lastSliderCapacity = slider;
-    setCapacity(slider);
+  if (USE_CAPACITY_SLIDER) {
+    int slider = readSliderCapacity();
+    if (slider != lastSliderCapacity) {
+      lastSliderCapacity = slider;
+      setCapacity(slider);
+    }
   }
 
   if (Serial.available()) handleCommand(Serial.readStringUntil('\n'));

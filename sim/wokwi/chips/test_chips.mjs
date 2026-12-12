@@ -161,25 +161,6 @@ async function testBme280() {
   check("forced mode returns to sleep, never busy", r.mode === 0 && r.busy === 0);
 }
 
-// ---------- MQ-135: output voltage vs the firmware's own formula ----------
-async function testMq135() {
-  console.log("MQ-135");
-  const { sim, fireTimer, setAttr } = await loadChip("mq135");
-  const A = 116.6020682, B = -2.769034857, RL = 1.0, R0 = 20.0;
-  for (const ppm of [420, 800, 1000, 2000, 4000]) {
-    setAttr("ppm", ppm);
-    fireTimer();
-    const vPin = sim.dac.AOUT;
-    // Forward direction exactly like AirQuality.cpp + the mq135 sketch:
-    const vAo = vPin * 1.5;
-    const rs = RL * (5.0 - vAo) / vAo;
-    const back = A * Math.pow(rs / R0, B);
-    check(`ppm ${ppm} -> pin ${(vPin * 1000).toFixed(0)} mV -> firmware reads ${back.toFixed(1)}`, Math.abs(back - ppm) / ppm < 0.001);
-  }
-  check("timer re-reads slider every 100 ms", sim.timers[0].running && sim.timers[0].micros === 100000);
-}
-
 await testBme280();
-await testMq135();
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall chip checks passed");
 process.exit(failures ? 1 : 0);

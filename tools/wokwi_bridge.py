@@ -25,6 +25,8 @@ Examples:
   MQTT_PASS_SIM=... python tools/wokwi_bridge.py          # Wokwi on localhost:4000 -> broker localhost:8883
   python tools/wokwi_bridge.py --dry-run                  # only print what would be published
   python tools/wokwi_bridge.py --serial socket://localhost:5000 --dry-run   # any pyserial URL works
+  python tools/wokwi_bridge.py --serial /dev/ttyUSB0 --echo serial.log      # real board (lab_usb env);
+      then `tail -f serial.log` in another terminal is a serial monitor (only one program can open the port)
 """
 import argparse
 import getpass
@@ -112,6 +114,7 @@ class Bridge:
         # paho runs its callbacks in its own thread. Commands are handed to the main loop through this
         # queue, so only ONE thread ever writes to the serial port.
         self.commands = queue.Queue()
+        self.echo = None  # file that gets a copy of the raw serial output (--echo), or None
 
     # ---------------------------------------------------------------- MQTT side
 
@@ -197,6 +200,10 @@ class Bridge:
                       "is hidden: keep the simulator tab visible (e.g. drag it into its own window), or press "
                       "its play button." % SILENT_WARN_S)
                 warned_silent = True
+            if chunk and self.echo is not None:
+                # Raw bytes, so the sketch's live status line (redrawn with \r) also works in `tail -f`.
+                self.echo.write(chunk)
+                self.echo.flush()
             buffer += chunk
             while b"\n" in buffer:
                 raw, buffer = buffer.split(b"\n", 1)
@@ -246,9 +253,13 @@ def main():
     parser.add_argument("--building", default="sim", help="topic level 2 (default 'sim', kept apart from real labs)")
     parser.add_argument("--lab", default="wokwi01", help="topic level 3 (default 'wokwi01')")
     parser.add_argument("--dry-run", action="store_true", help="print what would be published, no broker needed")
+    parser.add_argument("--echo", metavar="FILE",
+                        help="also copy everything the sketch prints to FILE; watch it with `tail -f FILE`")
     args = parser.parse_args()
 
     bridge = Bridge(args)
+    if args.echo:
+        bridge.echo = open(args.echo, "ab")
     try:
         bridge.run()
     except KeyboardInterrupt:

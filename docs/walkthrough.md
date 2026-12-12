@@ -9,8 +9,8 @@ This page grows with each phase. Sections marked _(Phase N)_ are filled in when 
 ## 0. Big picture (everyone)
 
 ```
-sense (2 door PIRs, BME280, MQ-135) → think (on node: counting + FULL rule; on server: ventilation rule)
-→ act (LED ring, buzzer, fan relay), with data over Wi-Fi → MQTT/TLS → Node-RED → InfluxDB → dashboards
+sense (2 door PIRs, BME280) → think (on node: counting + FULL rule; on server: ventilation rule)
+→ act (RGB status LED, buzzer, fan: a stand-in LED for now), with data over Wi-Fi → MQTT/TLS → Node-RED → InfluxDB → dashboards
 ```
 
 Each of the four handout layers lives in one part of the repo:
@@ -40,32 +40,23 @@ A list of `constexpr` constants with no Arduino includes, so it also compiles in
 | `PIR_SWAP_AB` | swaps A and B in software if they are wired the wrong way round | `pir`: does walking in show A first? |
 | `DOOR_SAMPLE_PERIOD_MS`, `DOOR_DEBOUNCE_SAMPLES` | read both pins every 20 ms; a zone counts after 2 HIGH readings in a row | short wire glitches are under 40 ms; people are seen for seconds |
 | `DOOR_CROSSING_TIMEOUT_MS` | 8 s: a half-finished crossing is dropped after this long in one state | must be above `PIR_HOLD_MS` + walking time; a `static_assert` stops the build otherwise |
-| `MQ_RL_KOHM` | load resistor soldered on the MQ-135 module | read the SMD code: 102 = 1 kΩ, 103 = 10 kΩ |
-| `MQ_R0_KOHM` | sensor resistance in fresh air | `mq135` after hours of preheat, outdoors |
-| `LED_BRIGHTNESS` | 77/255 ≈ 30% | keeps the ring under ~300 mA (plan §5) |
-| `RELAY_ACTIVE_LOW` | relay board polarity | `relay` sketch |
+| `LED_AMBER_GREEN` | 60/255 | how much green is mixed into red to make amber on the RGB LED | `rgb_led`: tune by eye |
+| `PIN_FAN`, `FAN_ACTIVE_LOW` | fan output on GPIO26 (a stand-in LED for now, later the relay IN) and its polarity | `fan` sketch; `false` for the LED, check again when the relay comes back |
 
 **Likely questions**
 - *Why `constexpr` and not `#define`?* It has a type, the compiler checks it, and it obeys scope. It still costs no RAM.
-- *Why GPIO34 for the MQ-135?* ADC2 pins stop working while Wi-Fi is on. GPIO34 is on ADC1 (and input-only, which is fine for a sensor).
 - *Why GPIO27 and GPIO13 for the PIRs?* Both are RTC GPIOs, so either one can wake the chip from deep sleep (ext1 "any high"). Neither is a strapping pin, so a PIR that happens to be HIGH at power-up can't change the boot mode.
 - *What is `static_assert`?* A check the compiler does. If someone raises `PIR_HOLD_MS` and forgets the timeout, the build fails with our message instead of the node quietly dropping every crossing.
 
 ---
 
-## 2. `lib/core/AirQuality.*`: owner **Hardware lead**
+## 2. Fan output on GPIO 26: owner **Hardware lead**
 
-Pure maths, unit-testable on the laptop:
-
-1. `sensorResistanceKohm`: the sensor (Rs) and the module's load resistor (RL) form a voltage divider across 5 V, so `V = 5·RL/(Rs+RL)` and therefore `Rs = RL·(5 − V)/V`.
-2. `correctionFactor`: Rs also depends on temperature and humidity. The MQ135 library fitted the datasheet curves, and we divide Rs by that factor.
-3. `ppmFromRs`: datasheet power law `ppm = a·(Rs/R0)^b`, with a and b from the MQ135 library.
-4. `r0FromRs`: the same formula solved for R0 when we know the air is ~420 ppm (fresh outdoor air).
+For now the fan is a stand-in LED: GPIO 26 → 220 Ω → LED → GND (`PIN_FAN`, `FAN_ACTIVE_LOW = false`). Everything above the pin (the fan rule, `cmd/fan`, `actuator/state`) is the same as with the real fan, so swapping in the relay later is a wiring change only.
 
 **Likely questions**
-- *Is this real CO₂ ppm?* No. The MQ-135 is a metal-oxide sensor that reacts to many gases. We call it an approximate CO₂-equivalent index and say so in the report (plan §4.6).
-- *Why multiply the pin voltage by 1.5?* The 10 k/20 k divider scales 0–5 V down to 0–3.33 V, and 30/20 = 1.5 undoes it.
-- *Why `analogReadMilliVolts()` and not `analogRead()`?* It applies the factory eFuse calibration of the ADC. Raw counts are non-linear and differ from chip to chip.
+- *Why a 220 Ω resistor?* From 3.3 V, an LED dropping about 2 V leaves 1.3 V across 220 Ω, about 6 mA: bright enough, and well under what a GPIO pin can supply.
+- *Why is there no air-quality sensor?* The MQ-135 was removed on 2026-12-12 (team decision). It was our only analog (ADC) sensor, which handout Figure 1 shows, so that gap is flagged in plan §4.6.
 
 ---
 
@@ -73,16 +64,17 @@ Pure maths, unit-testable on the laptop:
 
 One PlatformIO env per part: `build_src_filter = +<name/>` compiles only that folder. Each sketch is deliberately short and standalone.
 
+The shared `[env]` sets `board = esp32doit-devkit-v1`: our board is the 30-pin ESP32 DevKit V1 (CP2102, USB-C). It is the same ESP32-WROOM-32 chip and 4 MB flash as the generic `esp32dev`, so the code does not change; only the board name matches what is on the bench. The Wokwi diagram uses the matching 30-pin part, whose pins are called `D13`, `VIN` and so on, like the silkscreen.
+
 | Sketch | Key idea to explain |
 |---|---|
 | `i2c_scan` | Sends an empty write to every address; a device that ACKs exists. Run it first. |
 | `bme280` | Reads the chip-ID register (0x60 = BME280, 0x58 = BMP280 fake). Forced mode, so the sensor sleeps between reads and doesn't self-heat. |
-| `mq135` | Averages 32 ADC samples (the ESP32 ADC is noisy), runs the AirQuality chain, prints a running R0 suggestion. |
 | `pir` | Both door PIRs. One `struct Pir` per sensor, so the same `readPir()` code handles A and B. `INPUT_PULLDOWN` so a loose wire reads "no motion". Prints each edge with how long the pin was HIGH (the hold time) or LOW (shows the ~2.5 s blocking time), and feeds both into the real `DoorCounter`, so you can walk through the mounted door and see `ENTER` / `EXIT`. |
-| `ws2812` | Status colours at 30% brightness, plus a current estimate (≈ 20 mA per colour channel per LED at full brightness). |
+| `rgb_led` | One common-cathode RGB LED on three PWM pins (18 red, 19 green, 23 blue). `analogWrite()` sets each leg's brightness 0–255, which is how amber is mixed (full red + a little green). Lights each leg alone first, so swapped legs show at once. Why a resistor per leg: the red leg drops ~2 V and green/blue ~3 V, so from 3.3 V they need different resistors (220 Ω and 100 Ω) to stay at a few mA. |
 | `buzzer` | NPN low-side switch: the 3.3 V GPIO can't drive a 5 V buzzer directly. Plays the 3-beep "full" pattern. |
-| `relay` | Polarity flag; explains why some 5 V relay boards don't release with a 3.3 V HIGH. |
-| `lab_demo` | **Simulation only.** Two Wokwi PIRs drive the real `DoorCounter` (click A then B to walk in); buttons and a slider are shortcuts for the count and `cmd/capacity`, so the sign, buzzer and fan rules can be tried before Phase 2. Key ideas: button debounce (a press counts only after the pin is stable for 30 ms), the 3 beeps come on an entry when the lab was *already* full, and the fan rule is temperature + occupancy only: on when above 28 °C **and** over 80% full, off below 27 °C **or** at 80% or less. `updateFan()` runs after every reading and every count change, so people leaving stops the fan at once. The MQ-135 is still read and shown (it is the analog sensor Figure 1 requires) but doesn't drive the fan. The old PIR auto-reset was removed with R8(c); type `reset` instead. Serial output is one timestamped line per event, a live bottom line (count, sign, door PIRs, fan, temperature) redrawn in place with `\r` every second and wiped before each event line, plus a `status` panel whose rows are padded with `%-45s` so the border lines up. |
+| `fan` | Toggles the fan output every 3 s. For now it lights the stand-in LED; with the relay it also explains why some 5 V relay boards don't release with a 3.3 V HIGH (`FAN_ACTIVE_LOW`). |
+| `lab_demo` | **Simulation only.** Two Wokwi PIRs drive the real `DoorCounter` (click A then B to walk in); buttons and a slider are shortcuts for the count and `cmd/capacity`, so the sign (RGB LED), buzzer and fan rules can be tried before Phase 2. Key ideas: button debounce (a press counts only after the pin is stable for 30 ms), the 3 beeps come on an entry when the lab was *already* full, and the fan rule is temperature + occupancy only: on when above 28 °C **and** over 80% full, off below 27 °C **or** at 80% or less. `updateFan()` runs after every reading and every count change, so people leaving stops the fan at once. The old PIR auto-reset was removed with R8(c); type `reset` instead. Serial output is one timestamped line per event, a live bottom line (count, sign, door PIRs, fan, temperature) redrawn in place with `\r` every second and wiped before each event line, plus a `status` panel whose rows are padded with `%-45s` so the border lines up. |
 
 **Likely questions**
 - *How do two PIRs tell direction?* PIR A watches the outside half of the doorway, PIR B the inside half. Walking in, A goes HIGH first, then B; because each stays HIGH for ~3 s after you pass, A also drops first. So the pins go A → A+B → B → nothing, and exiting is the reverse. The order gives direction. (Full state machine in section 5.)
@@ -90,8 +82,7 @@ One PlatformIO env per part: `build_src_filter = +<name/>` compiles only that fo
 - *What can't PIRs do?* They sense moving heat, not distance. Two people closer than ~6 s (hold ~3 s + ~2.5 s blocking) merge into one crossing; someone standing still may vanish; and the door PIRs can't see people sitting inside. That is why the count can drift, why the evaluation spaces walkers ≥ 6 s apart, and why R8(c) was replaced by a Reset button and a nightly reset (plan §4.6, §11, §15).
 - *Why the tubes?* An HC-SR501 sees a wide cone. If A can still see you standing in B's half, A drops *after* B and the order looks like "stepped back", so nothing is counted (the unit test `test_pir_outside_sensor_sees_too_much_counts_nothing` shows exactly this).
 - *Why do the sketches print `\r\n`, not just `\n`?* `\n` only moves the cursor down a row; `\r` moves it back to the left edge. Arduino's `println()` sends both, but a `printf("...\n")` sends only `\n`, and the Wokwi terminal in VS Code then draws a staircase.
-- *When does the fan run?* Only when the lab is both hot (> 28 °C by default) and crowded (> 80% of capacity by default). It stops when it cools 1 °C below the threshold or people leave. Staff can change both numbers from the dashboard (`fanrule <C> <%>` in the simulation; 0 % = temperature only). The 1 °C gap (hysteresis) stops the relay clicking on and off while the room sits at 28 °C.
-- *Why keep the MQ-135 if the fan ignores it?* Handout Figure 1 requires an analog (ADC) sensor block, and the MQ-135 is our only one. It still feeds the dashboard and the air-quality history.
+- *When does the fan run?* Only when the lab is both hot (> 28 °C by default) and crowded (> 80% of capacity by default). It stops when it cools 1 °C below the threshold or people leave. Staff can change both numbers from the dashboard (`fanrule <C> <%>` in the simulation; 0 % = temperature only). The 1 °C gap (hysteresis) stops the fan switching on and off while the room sits at 28 °C.
 - *What limits the counting rate?* Not the 50 Hz sampling: reading a pin takes microseconds. The PIR itself is the limit: it is HIGH for seconds after each person and then blind for ~2.5 s.
 
 ---
@@ -105,9 +96,10 @@ One PlatformIO env per part: `build_src_filter = +<name/>` compiles only that fo
 
 ## 4b. Wokwi simulation (`sim/wokwi/`): owner **Firmware lead** + **Hardware lead**
 - `diagram.json` is the plan §5 wiring in Wokwi. Pin names were checked against Wokwi's board definition.
-- Wokwi has a PIR part (two are used: `pirA` on GPIO27, `pirB` on GPIO13, each held HIGH for 3 s like the real one) but no BME280 or MQ-135, so `chips/*.chip.c` are small C programs (compiled to WebAssembly) that answer the **same I2C registers** the real chips do. The libraries can't tell the difference, which is why the bring-up sketches run unchanged.
-- The BME280 model searches for the raw ADC values that Bosch's formulas turn back into the slider values. The MQ-135 model runs our ppm formula backwards.
-- `wokwi_tool.py` switches which firmware runs (`select`), exports a browser copy (`export-web`), and builds and tests the chips. `test_chips.mjs` replays the drivers' I2C traffic against the compiled chips. `select` also writes `rfc2217ServerPort = 4000`, which serves the simulated serial port on TCP port 4000.
+- Wokwi has a PIR part (two are used: `pirA` on GPIO27, `pirB` on GPIO13, each held HIGH for 3 s like the real one) but no BME280, so `chips/bme280.chip.c` is a small C program (compiled to WebAssembly) that answers the **same I2C registers** the real chip does. The libraries can't tell the difference, which is why the bring-up sketches run unchanged.
+- The BME280 model searches for the raw ADC values that Bosch's formulas turn back into the slider values.
+- `wokwi_tool.py` switches which firmware runs (`select`), exports a browser copy (`export-web`), and builds and tests the chips. `test_chips.mjs` replays the driver's I2C traffic against the compiled chip. `select` also writes `rfc2217ServerPort = 4000`, which serves the simulated serial port on TCP port 4000.
+- **Real board → back end over USB (`lab_usb` env).** The same `lab_demo` sketch built with `-D REAL_BOARD`, which only switches off the capacity slider: on the real board GPIO35 is not wired, and a floating ADC pin reads noise. The bridge is run with `--serial /dev/ttyUSB0` instead of Wokwi's port, so the dashboard shows the real sensors before the Wi-Fi firmware exists. Its data still goes under `sim/` with a bridge-stamped `ts`, so it is for watching, not for the report.
 - **Simulation → back end (`tools/wokwi_bridge.py`).** While the bridge is connected, `lab_demo` prints one line per MQTT message, e.g. `@mqtt occupancy {"count":3,"capacity":25,"status":"available"}`, built with `snprintf` (`addField()` leaves out NaN readings, because `printf` would write `nan`, which is not JSON). The bridge reads the port with pyserial, adds the topic prefix `cse464/sim/wokwi01/` and `ts`, and publishes with the plan §7.2 QoS/retain over TLS as `sim-node`. Commands come back as the sketch's own serial commands (`cap 30`, `reset`, `fan on|off|auto`). Every 10 s the bridge types `bridge on`, and the sketch counts the back end as gone after 30 s without one.
 
 **Likely questions**
@@ -141,14 +133,14 @@ The back end only sees the MQTT contract (plan §7.2), never the sensor, so it d
 | `student-app/` | See below. |
 | `tools/fake_node.py` | A simulated node (SYNTHETIC data, topics `cse464/sim/sim01/…`): random walk in/out, env drift, LWT, obeys `cmd/*`, acts out the node's buzzer rule (BEEP + `"buzzer": true` for ~0.9 s when someone enters an already-full lab). `--manual` lets you type `i`/`o`/a count instead of the random walk (keyboard read in a thread, so env readings keep flowing; works on Windows too), `--presence-only` acts like a PIR-only node, `--hot` triggers the fan rule, `--dry-run` needs no broker. |
 
-**Student web app (`backend/student-app/`, plan §8.5).** `index.html` loads `vendor/mqtt.min.js` (the mqtt.js browser build, vendored so it works without internet), then `config.js`, then `app.js`. `app.js` connects to `ws://<host>:9001` as `student`, subscribes with `+` wildcards, and keeps a `labs` object keyed by `building/lab`. Each message updates that object and re-draws the lab's card. `describeOccupancy()` turns the occupancy message into words (it handles both count and presence-only payloads), and `describeAir()` turns the index into Good/Fair/Poor. `warningFor()` explains stale data (node offline, asleep, or no env for 60 s). Cards are built with `createElement` + `textContent`, never `innerHTML`.
+**Student web app (`backend/student-app/`, plan §8.5).** `index.html` loads `vendor/mqtt.min.js` (the mqtt.js browser build, vendored so it works without internet), then `config.js`, then `app.js`. `app.js` connects to `ws://<host>:9001` as `student`, subscribes with `+` wildcards, and keeps a `labs` object keyed by `building/lab`. Each message updates that object and re-draws the lab's card. `describeOccupancy()` turns the occupancy message into words (it handles both count and presence-only payloads). `warningFor()` explains stale data (node offline, asleep, or no env for 60 s). Cards are built with `createElement` + `textContent`, never `innerHTML`.
 
 **Likely questions**
 - *Why is the student password in the page's JavaScript? Isn't that a leak?* It is public on purpose. The broker's ACL lets `student` only read three public topic patterns, so knowing the password lets you see what the page shows anyway, and nothing more. Security comes from the ACL, not from hiding the password.
 - *Why plain `ws://` and not `wss://`?* Phones reject a certificate signed by our own CA unless each student installs it. The data is public and read-only; the hop that carries real control traffic (the node, 8883) is TLS, which is what R9 asks for. `wss://` with a public certificate is future work.
 - *Why does the page talk MQTT directly instead of asking Node-RED?* It gets live pushes (no polling), retained messages give the current state instantly, and it is one less moving part. The trade-off is that history would need extra topics; students only need "now".
 - *How do staff change when the fan starts?* Two boxes on the staff dashboard: the temperature, and the occupancy percentage (0 = temperature only). The admin can do the same from the editor's inject node. Both send one **retained** MQTT message, `cmd/fan_rule {"on_c":28,"busy_pct":80}`. The ventilation rule only changes when the broker hands that message back, so the broker's copy is the single true setting: it survives a Node-RED restart, and the door node gets it too, for its offline fallback (the simulation shows `FAN RULE` in its log).
-- *Why keep 1 °C between on and off when the threshold moves?* Hysteresis: off at `on_c − 1`. Without the gap, a room sitting right at the threshold would click the relay on and off every reading.
+- *Why keep 1 °C between on and off when the threshold moves?* Hysteresis: off at `on_c − 1`. Without the gap, a room sitting right at the threshold would switch the fan on and off every reading.
 - *Why a nightly reset?* The door PIRs can't see the room, so a missed or doubled crossing would stay in the count forever. At 23:00 the lab is closed, so any count left over must be drift. Labs already at 0 get nothing, and presence-only labs (no count) are skipped. Staff can still reset any time from the dashboard.
 - *What if a lab used a presence-only sensor (say, one room PIR) instead of counting?* The node sends `{"status":"occupied"}` with no count. Ingest accepts it, `isBusy()` treats "occupied" as busy, the student card says "In use / Someone is in the lab", and the staff dashboard says "no count". Try it: `tools/fake_node.py --presence-only`.
 - *How are duplicates handled?* QoS 1 can deliver a door event twice. The ingest node drops a `seq` it already saw for that lab in the last 60 s (not longer, because `seq` restarts when the node reboots).

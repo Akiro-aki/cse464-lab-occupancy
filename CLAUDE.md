@@ -1,6 +1,6 @@
 # CSE464 Lab Occupancy Monitor: project rules
 
-ESP32 door node that counts people, watches air quality, drives a status sign, buzzer and fan,
+ESP32 door node that counts people, reads temperature/humidity, drives a status sign, buzzer and fan (a stand-in LED for now),
 and streams over MQTT/TLS to Mosquitto, Node-RED, InfluxDB and Grafana. Graded live in Week 13 on R1–R10,
 so **reliability beats features**.
 
@@ -19,7 +19,7 @@ so **reliability beats features**.
 - `firmware/bringup/`: one PlatformIO env per sensor or actuator (`pio run -e pir -t upload`)
 - `firmware/door-node/`: main firmware. `lib/core/` is pure C++ (no Arduino) and unit-tested with `pio test -e native`
 - `firmware/power-meter/`: INA219 to CSV
-- `sim/wokwi/`: Wokwi simulation (`diagram.json`, custom chips for BME280/MQ-135, two PIRs at the door, `wokwi_tool.py`). Keep `diagram.json` in step with plan §5
+- `sim/wokwi/`: Wokwi simulation (`diagram.json`, custom chip for the BME280, two PIRs at the door, `wokwi_tool.py`). Keep `diagram.json` in step with plan §5
 - `backend/`: Docker Compose stack; `certs/`: OpenSSL scripts; `tools/`: Python (uses `.venv`); `docs/`: notes and figures
 
 ## Hard rules
