@@ -187,7 +187,7 @@ Prices in EGP as listed on 2 Dec 2026, updated with the 11 Dec re-check (§4.1).
 
 **Per person:** ≈ 311 EGP for a team of 5, ≈ 388 EGP for a team of 4. (Recalculated on 2026-12-11: the VL53L1X, 375, was replaced by a second PIR; then the 11 Dec price check raised the ESP32 pick to 320, the BME280 to 285 (Electra out of stock) and the PIR to 50.)
 
-**Not included:** delivery fees (both stores deliver across Egypt; Electra showed free shipping over 3,000 EGP), a 5 V/2 A USB adapter and cable (most teams already have one), and the optional spare ESP32 (+280) or Raspberry Pi (not recommended, see §4.4).
+**Not included:** delivery fees (both stores deliver across Egypt; Electra showed free shipping over 3,000 EGP), a 5 V/2 A USB adapter and cable (most teams already have one), and the optional spare ESP32 (+320) or Raspberry Pi (not recommended, see §4.4).
 
 **Cheaper options:**
 
