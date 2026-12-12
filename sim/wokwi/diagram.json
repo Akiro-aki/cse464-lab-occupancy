@@ -4,7 +4,7 @@
   "editor": "wokwi",
   "parts": [
     {
-      "type": "board-esp32-devkit-c-v4",
+      "type": "wokwi-esp32-devkit-v1",
       "id": "esp",
       "top": 0,
       "left": 0,
@@ -16,17 +16,6 @@
       "top": -67,
       "left": 216,
       "attrs": {}
-    },
-    {
-      "type": "chip-mq135",
-      "id": "mq",
-      "top": 29,
-      "left": -250,
-      "attrs": {
-        "rlKohm": "1.0",
-        "r0Kohm": "20.0",
-        "voltScale": "1.0"
-      }
     },
     {
       "type": "wokwi-pir-motion-sensor",
@@ -49,12 +38,12 @@
       }
     },
     {
-      "type": "wokwi-led-ring",
-      "id": "ring",
-      "top": 96,
-      "left": 230,
+      "type": "wokwi-rgb-led",
+      "id": "sign",
+      "top": 110,
+      "left": 260,
       "attrs": {
-        "pixels": "16"
+        "common": "cathode"
       }
     },
     {
@@ -84,15 +73,6 @@
       "rotate": 90,
       "attrs": {
         "value": "220"
-      }
-    },
-    {
-      "type": "wokwi-relay-module",
-      "id": "relay",
-      "top": 330,
-      "left": 140,
-      "attrs": {
-        "transistor": "npn"
       }
     },
     {
@@ -152,25 +132,25 @@
   ],
   "connections": [
     [
-      "esp:TX",
+      "esp:TX0",
       "$serialMonitor:RX",
       "",
       []
     ],
     [
-      "esp:RX",
+      "esp:RX0",
       "$serialMonitor:TX",
       "",
       []
     ],
     [
-      "esp:21",
+      "esp:D21",
       "bme:SDA",
       "blue",
       []
     ],
     [
-      "esp:22",
+      "esp:D22",
       "bme:SCL",
       "gold",
       []
@@ -188,32 +168,14 @@
       []
     ],
     [
-      "mq:AOUT",
-      "esp:34",
-      "orange",
-      []
-    ],
-    [
-      "mq:VCC",
-      "esp:5V",
-      "red",
-      []
-    ],
-    [
-      "mq:GND",
-      "esp:GND.1",
-      "black",
-      []
-    ],
-    [
       "pirA:OUT",
-      "esp:27",
+      "esp:D27",
       "purple",
       []
     ],
     [
       "pirA:VCC",
-      "esp:5V",
+      "esp:VIN",
       "red",
       []
     ],
@@ -224,26 +186,8 @@
       []
     ],
     [
-      "ring:DIN",
-      "esp:18",
-      "green",
-      []
-    ],
-    [
-      "ring:VCC",
-      "esp:5V",
-      "red",
-      []
-    ],
-    [
-      "ring:GND",
-      "esp:GND.3",
-      "black",
-      []
-    ],
-    [
       "bz:2",
-      "esp:25",
+      "esp:D25",
       "orange",
       []
     ],
@@ -255,7 +199,7 @@
     ],
     [
       "buzled:A",
-      "esp:25",
+      "esp:D25",
       "orange",
       []
     ],
@@ -272,36 +216,6 @@
       []
     ],
     [
-      "relay:IN",
-      "esp:26",
-      "violet",
-      []
-    ],
-    [
-      "relay:VCC",
-      "esp:5V",
-      "red",
-      []
-    ],
-    [
-      "relay:GND",
-      "esp:GND.3",
-      "black",
-      []
-    ],
-    [
-      "relay:COM",
-      "esp:5V",
-      "red",
-      []
-    ],
-    [
-      "relay:NO",
-      "fanled:A",
-      "blue",
-      []
-    ],
-    [
       "fanled:C",
       "r2:1",
       "black",
@@ -309,13 +223,13 @@
     ],
     [
       "r2:2",
-      "esp:GND.3",
+      "esp:GND.2",
       "black",
       []
     ],
     [
       "btnIn:1.l",
-      "esp:32",
+      "esp:D32",
       "green",
       []
     ],
@@ -327,7 +241,7 @@
     ],
     [
       "btnOut:1.l",
-      "esp:33",
+      "esp:D33",
       "red",
       []
     ],
@@ -339,7 +253,7 @@
     ],
     [
       "capSlider:SIG",
-      "esp:35",
+      "esp:D35",
       "orange",
       []
     ],
@@ -357,13 +271,13 @@
     ],
     [
       "pirB:OUT",
-      "esp:13",
+      "esp:D13",
       "violet",
       []
     ],
     [
       "pirB:VCC",
-      "esp:5V",
+      "esp:VIN",
       "red",
       []
     ],
@@ -371,6 +285,36 @@
       "pirB:GND",
       "esp:GND.1",
       "black",
+      []
+    ],
+    [
+      "sign:R",
+      "esp:D18",
+      "red",
+      []
+    ],
+    [
+      "sign:G",
+      "esp:D19",
+      "green",
+      []
+    ],
+    [
+      "sign:B",
+      "esp:D23",
+      "blue",
+      []
+    ],
+    [
+      "sign:COM",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "esp:D26",
+      "fanled:A",
+      "violet",
       []
     ]
   ],

@@ -3,7 +3,7 @@
 
   python sim/wokwi/wokwi_tool.py list                  # show simulation targets
   python sim/wokwi/wokwi_tool.py select pir            # write wokwi.toml for VS Code (add --build to compile first)
-  python sim/wokwi/wokwi_tool.py export-web mq135      # make a folder you can upload to wokwi.com
+  python sim/wokwi/wokwi_tool.py export-web pir        # make a folder you can upload to wokwi.com
   python sim/wokwi/wokwi_tool.py build-chips           # recompile chips/*.chip.c -> .chip.wasm (needs clang + wasm-ld)
   python sim/wokwi/wokwi_tool.py test-chips            # check the chips against the real drivers' I2C traffic (needs node)
 
@@ -22,14 +22,14 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 CHIPS_DIR = HERE / "chips"
-CHIPS = ["bme280", "mq135"]
+CHIPS = ["bme280"]
 RFC2217_PORT = 4000  # must match the --serial default of tools/wokwi_bridge.py
 CONFIG_H = REPO / "firmware/door-node/include/config.h"
 CORE_SRC = REPO / "firmware/door-node/lib/core/src"
 WOKWI_API_URL = "https://wokwi.com/api/chips/wokwi-api.h"
 
 # target name -> (PlatformIO project folder, environment)
-BRINGUP = ["i2c_scan", "bme280", "mq135", "pir", "ws2812", "buzzer", "relay",
+BRINGUP = ["i2c_scan", "bme280", "pir", "rgb_led", "buzzer", "fan",
            "lab_demo"]  # lab_demo is simulation-only: buttons + slider for count and capacity
 TARGETS = {name: ("firmware/bringup", name) for name in BRINGUP}
 TARGETS["door-node"] = ("firmware/door-node", "esp32dev")  # available once Phase 2 is built

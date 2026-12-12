@@ -46,16 +46,6 @@ function describeOccupancy(occ) {
   return result;
 }
 
-// Air-quality words for the MQ-135 index. Bands follow the German Environment Agency (UBA) guidance
-// for CO2 in indoor air: below 1000 ppm harmless, 1000-2000 elevated, above 2000 unacceptable
-// (cited in docs/CITATIONS.md). Our sensor only gives an approximate CO2-equivalent, hence "approx.".
-function describeAir(ppm) {
-  if (typeof ppm !== "number") { return "–"; }
-  if (ppm < 1000) { return "Good"; }
-  if (ppm <= 2000) { return "Fair"; }
-  return "Poor";
-}
-
 // ---------------------------------------------------------------------------------------------
 // Drawing the cards
 // ---------------------------------------------------------------------------------------------
@@ -124,7 +114,6 @@ function createCard(key) {
   comfort.className = "comfort";
   comfort.appendChild(makeFact("Temperature", "temp"));
   comfort.appendChild(makeFact("Humidity", "rh"));
-  comfort.appendChild(makeFact("Air (approx.)", "air"));
   card.appendChild(comfort);
 
   card.appendChild(makeElement("p", "warning"));
@@ -164,7 +153,6 @@ function render(key) {
   var env = lab.env;
   card.querySelector(".temp").textContent = env && typeof env.t === "number" ? env.t.toFixed(1) + " °C" : "–";
   card.querySelector(".rh").textContent = env && typeof env.rh === "number" ? Math.round(env.rh) + " %" : "–";
-  card.querySelector(".air").textContent = describeAir(env ? env.aq_ppm : null);
 
   card.querySelector(".warning").textContent = warningFor(lab);
 

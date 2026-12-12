@@ -8,16 +8,15 @@ Wokwi simulates the ESP32 and the whole node wiring from plan §5, so firmware c
 
 | Real part (plan §4) | In Wokwi | Fidelity |
 |---|---|---|
-| ESP32 DevKit (30-pin) | `board-esp32-devkit-c-v4` | Full firmware runs unchanged |
+| ESP32 DevKit V1 (30-pin, CP2102, USB-C) | `wokwi-esp32-devkit-v1` (same 30-pin layout, pins `D13`, `VIN`, `GND.1`/`GND.2`…) | Full firmware runs unchanged. The board has no `5V` pin: the 5 V loads hang on `VIN`, as on the real board |
 | BME280 | **custom chip** `chips/bme280.chip.c` | Real register protocol. Raw ADC values are computed so the Adafruit library reads back the T / RH / P sliders exactly |
-| MQ-135 + 10k/20k divider | **custom chip** `chips/mq135.chip.c` | Slider in ppm (CO₂-equivalent index). Outputs the voltage GPIO34 would see, by running the firmware's formula backwards. No heater warm-up, drift or gas cross-sensitivity |
 | 2 × PIR HC-SR501 at the door | 2 × `wokwi-pir-motion-sensor`: `pirA` (outside, GPIO27) and `pirB` (inside, GPIO13) | Click one → **Simulate motion**: OUT goes HIGH for `delayTime` = 3 s (the real pot at minimum), then a 1.2 s `inhibitTime` blocks it. No field of view: *you* decide which zone the "person" is in by which PIR you click |
-| WS2812 16-LED ring | `wokwi-led-ring` | Colours and brightness. The 330 Ω resistor and 1000 µF cap aren't needed in simulation |
+| RGB LED, 5 mm common cathode | `wokwi-rgb-led` (`sign`, `common: cathode`) on D18 / D19 / D23 | Colours and PWM brightness. The three leg resistors aren't needed in simulation |
 | Buzzer via NPN | `wokwi-buzzer` + orange LED | No transistor in Wokwi, so the buzzer sits directly on GPIO25. Wokwi's buzzer seems to expect a tone, so a steady HIGH may be silent: **watch the orange "BUZZER" LED** |
-| Relay + 5 V fan | `wokwi-relay-module` + blue LED | The blue "FAN" LED is the fan |
+| Fan (for now a stand-in LED on D26) | blue `wokwi-led` "FAN" + 220 Ω on D26 | Same as the real board today. When the relay + fan come back, add a `wokwi-relay-module` between D26 and the LED |
 | *(not on the real board)* | 2 × `wokwi-pushbutton` + `wokwi-slide-potentiometer` | **Simulation-only** controls for `lab_demo`: ENTER (green, GPIO32, key `1`), EXIT (red, GPIO33, key `2`), CAPACITY slider (GPIO35, 1–40). These pins are free in plan §5, so every other target ignores them |
 
-The two custom chips were checked on this machine with `test_chips.mjs`. That test drives the compiled `.wasm` with the same I2C transactions the real driver sends, and decodes the BME280 readings with the Adafruit library's own integer code. What has **not** been checked is a run inside Wokwi itself (no Wokwi licence here), so do the first-run checks below once.
+The custom chip was checked on this machine with `test_chips.mjs`. That test drives the compiled `.wasm` with the same I2C transactions the real driver sends, and decodes the BME280 readings with the Adafruit library's own integer code. What has **not** been checked is a run inside Wokwi itself (no Wokwi licence here), so do the first-run checks below once.
 
 ## Option A: VS Code + PlatformIO (main way, runs our real builds)
 
@@ -43,7 +42,7 @@ python sim/wokwi/wokwi_tool.py export-web pir      # -> sim/wokwi/web/pir/
 ```
 1. On https://wokwi.com, create a new **ESP32** project (Arduino).
 2. Replace `sketch.ino` and `diagram.json` with the exported ones.
-3. Add every other exported file with the same name: `config.h`, `libraries.txt`, the `*.chip.c` and `*.chip.json` files, plus the `lib/core` files (`AirQuality.*`, `DoorCounter.*`) where the sketch uses them. wokwi.com compiles the chips itself.
+3. Add every other exported file with the same name: `config.h`, `libraries.txt`, the `*.chip.c` and `*.chip.json` files, plus the `lib/core` files (`DoorCounter.*`) where the sketch uses them. wokwi.com compiles the chips itself.
 
 The export is a **copy**. Edit the sketches in `firmware/bringup/` and re-export; never edit the copy. wokwi.com may use a newer Arduino-ESP32 core than our pinned 2.0.17, so if something compiles differently there, trust the VS Code route.
 
@@ -53,14 +52,11 @@ The export is a **copy**. Edit the sketches in `firmware/bringup/` and re-export
 |---|---|---|
 | `i2c_scan` | nothing | `found 0x76 BME280…`, `1 device(s)` |
 | `bme280` | move the T/RH/P sliders | `chip ID 0x60 (BME280, good)`, `T=24.00 °C  RH=45.0 %  P=1009.0 hPa` |
-| `mq135` | ppm slider; set the BME280 to **20 °C / 33 %RH** for an exact round trip | At 420 ppm: `pin= 245 mV  AO=0.367 V  Rs= 12.61 kOhm … index= 419 ppm`. At 1000 ppm: `pin= 327 mV … index≈ 1000`. The ±1–5 ppm error comes from the whole-millivolt ADC reading. At other T/RH the index differs by the real correction factor (e.g. ~379 at 24 °C/45 %), because the model doesn't apply it |
 | `pir` | **walk in**: click `pirA` → Simulate motion, then `pirB` within 3 s | `PIR A (outside) HIGH`, `PIR B (inside) HIGH`, `low (was HIGH for 3.00 s)` for each, with `door: IDLE -> A_FIRST -> AB_IN -> B_ONLY_IN -> IDLE` and then `>>> ENTER`. B first, then A: `<<< EXIT` |
-| `ws2812` | nothing | Green → amber → red → purple → white, then a blue LED chasing |
+| `rgb_led` | nothing | Red, green, blue alone, then green → amber → red → purple, then off |
 | `buzzer` | nothing | Orange LED: one short flash, then 3 flashes |
-| `relay` | nothing | Blue FAN LED on/off every 3 s, matching `relay ON` / `relay OFF` |
+| `fan` | nothing | Blue FAN LED on/off every 3 s, matching `fan ON` / `fan OFF` |
 | `lab_demo` | see [Try it yourself](#try-it-yourself-lab_demo) | count from the two PIRs; sign, beeps and fan (temperature + count) follow the plan's rules |
-
-The `pin= … mV` values come from `config.h` with `MQ_RL_KOHM = 1.0` and `MQ_R0_KOHM = 20.0`. If you change those, change the `rlKohm` / `r0Kohm` attrs of `mq` in `diagram.json` too.
 
 ## Try it yourself: `lab_demo`
 
@@ -80,16 +76,15 @@ python sim/wokwi/wokwi_tool.py select lab_demo --build     # or: export-web lab_
 | Serial monitor: `fan on` / `fan off` / `fan auto` | what the back end's `cmd/fan` turns into (the bridge types it for you, see [below](#connect-the-simulation-to-the-back-end)) |
 | Serial monitor: `fanrule 30 0` | change the fan rule: on above 30 °C, 0 % = whatever the number of people (`fanrule 28 80` = the default). The dashboard's fan-rule boxes arrive as this command |
 | BME280 temperature slider | drives the fan together with the count |
-| MQ-135 slider | air-quality index: measured, logged and shown on the panel, but **not** used by the fan |
 
 **What the rules do** (constants in `config.h`):
 
 | Rule (plan) | Condition | You should see |
 |---|---|---|
 | Counting (§6.3) | A, A+B, B, clear = ENTER; mirror = EXIT; only one PIR, or one state held for more than 8 s (`DOOR_CROSSING_TIMEOUT_MS`) = nothing | a `DOOR` line per state change, then `ENTER` / `EXIT`. The live line shows the PIRs: `door A.` = only PIR A is HIGH |
-| Sign (§6.4) | count < 80% of capacity | green ring, `-> available` |
-| | 80% ≤ count < capacity | amber ring, `-> almost full` |
-| | count ≥ capacity | red ring, `-> full` |
+| Sign (§6.4) | count < 80% of capacity | green LED, `-> available` |
+| | 80% ≤ count < capacity | amber LED, `-> almost full` |
+| | count ≥ capacity | red LED, `-> full` |
 | Buzzer (§6.4, R8a) | an ENTER when the lab is **already** full | `lab was already full: 3 beeps`, orange LED flashes 3× |
 | Fan (§8.3, R8b) | T > 28 °C **and** count > 80% of capacity (the defaults; `fanrule` changes both) | `FAN ON  29.0 C is above 28 C and 5 / 5 students is over 80%`. Off when T < 27 °C **or** the count drops to 80% or less: `FAN OFF  4 / 5 students is 80% or less`. A count change re-checks the fan at once; a temperature change is seen at the next reading (every 2 s) |
 
@@ -97,13 +92,13 @@ python sim/wokwi/wokwi_tool.py select lab_demo --build     # or: export-web lab_
 
 **Quick script to try:**
 0. Click PIR A, then PIR B about a second later. The log shows `DOOR IDLE -> A_FIRST`, `-> AB_IN`, then (when A drops 3 s later) `-> B_ONLY_IN`, `-> IDLE`, then `ENTER count 1`. Wait until both are low, then click B, then A for `EXIT`. Click only A: `A_FIRST -> IDLE` when it drops, no count (turned back).
-1. `cap 5`: ring green. Press ENTER 4 times: amber at 4. Once more: red at 5. Once more: 3 beeps.
+1. `cap 5`: LED green. Press ENTER 4 times: amber at 4. Once more: red at 5. Once more: 3 beeps.
 2. Press EXIT 3 times (count 6 → 3 of 5): amber at 4, green at 3.
 3. `count 5`, then set the BME280 to 29 °C: within ~2 s, `FAN ON`. Set it to 27.5 °C: still on (the 1 °C gap). Set it to 26 °C: `FAN OFF  cooled to 26.0 C`.
-4. Back at 29 °C with the fan on, press EXIT once (4 / 5 is not over 80%): `FAN OFF` at once. Press ENTER: `FAN ON` at once. Moving the MQ-135 slider changes the logged ppm but never the fan.
+4. Back at 29 °C with the fan on, press EXIT once (4 / 5 is not over 80%): `FAN OFF` at once. Press ENTER: `FAN ON` at once.
 5. `reset`: the count goes back to 0. That stands in for the dashboard's Reset button and the nightly reset, which replaced the old PIR auto-reset (R8c was dropped on 2026-12-11: door PIRs can't see people sitting in the room).
 
-**Reading the serial monitor.** The **bottom line is live**: it is redrawn in place every second and always shows how many students are inside, the sign colour, the door PIRs, the fan and the temperature. Above it, every event is one line: the time, a fixed-width tag, then the details. Air lines only appear when the reading changes (by 0.5 °C or 25 ppm), so the log stays quiet when nothing happens. Type `status` for the full panel:
+**Reading the serial monitor.** The **bottom line is live**: it is redrawn in place every second and always shows how many students are inside, the sign colour, the door PIRs, the fan and the temperature. Above it, every event is one line: the time, a fixed-width tag, then the details. Air lines only appear when the reading changes (by 0.5 °C), so the log stays quiet when nothing happens. Type `status` for the full panel:
 
 ```
 [   40.6 s] DOOR       IDLE       -> A_FIRST     PIR A HIGH  PIR B low
@@ -111,13 +106,13 @@ python sim/wokwi/wokwi_tool.py select lab_demo --build     # or: export-web lab_
 [   43.6 s] DOOR       AB_IN      -> B_ONLY_IN   PIR A low   PIR B HIGH
 [   44.6 s] DOOR       B_ONLY_IN  -> IDLE        PIR A low   PIR B low
 [   44.6 s] ENTER      count  4 / 5   AMBER (almost full)
-[   43.0 s] AIR         29.0 C    420 ppm
+[   43.0 s] AIR         29.0 C   45 %RH
 [   43.0 s] FAN ON     29.0 C is above 28 C and 4 / 5 students is over 80%
 [   46.1 s] ENTER      count  5 / 5   RED   (full)
 
 +------------------ lab status ------------------+
 |  students : 5 / 5   sign RED   (full)          |
-|  air      : 29.0 C   420 ppm                   |
+|  air      : 29.0 C   45 %RH                    |
 |  door     : IDLE  PIR A low  PIR B low         |
 |  fan      : ON (hot and busy)                  |
 +------------------------------------------------+
@@ -138,14 +133,13 @@ This scenario follows one lab session through the bring-up targets and tests eac
 | 4 | A student **walks out** (inside → outside) | `pir` | `pirB`, then `pirA` within 3 s | `IDLE -> B_FIRST -> AB_OUT -> A_ONLY_OUT -> IDLE`, `<<< EXIT` | Counting order for EXIT |
 | 5 | Someone looks in, then backs out | `pir` | `pirA` only | `IDLE -> A_FIRST`, then `-> IDLE` when it drops; no ENTER | Counts as *no crossing* |
 | 6 | The lab warms up and fills | `bme280` | T→29, RH→55 | `T=29.00 °C  RH=55.0 %` | R1; above 28 °C, the fan input of the R8(b) rule |
-| 7 | Air goes stale | `mq135` | Set the BME280 to 20 °C / 33 %RH first, then ppm 420 → 1200 | `index≈ 420` → `index≈ 1200`. Logged and shown on the dashboard only: the fan doesn't use air quality | R1 analog sensor (Figure 1) |
-| 8 | Lab is hot (29 °C) and over 80% full, so the back end turns the fan on | `relay` | nothing | Blue FAN LED on exactly while serial says `relay ON` | R2 / R8(b) output |
-| 9 | Lab reaches capacity, one more person enters | `ws2812` then `buzzer` | nothing | Ring shows green → amber → **red**; orange LED gives 3 flashes | R2 / R8(a) outputs |
-| 10 | A PIR wire comes loose | `pir` | in `diagram.json`, delete the `pirB:OUT` connection, restart, walk in | Only `PIR A` lines, no ENTER: the pull-down keeps B "low" instead of floating | A dead sensor misses people but never adds phantom ones |
-| 11 | End of the day, the count has drifted | `lab_demo` | type `count 3`, then `reset` | `COUNT  count  0 / 25` | Stand-in for the dashboard Reset and the 23:00 nightly reset |
-| 12 | Students leave and the lab cools | `bme280` | T 29 → 26 | `T=26.00 °C`. Below 27 °C (or at 80% full or less), so the fan turns off; the 1 °C gap stops it flapping at 28 °C | R8(b) hysteresis |
+| 7 | Lab is hot (29 °C) and over 80% full, so the back end turns the fan on | `fan` | nothing | Blue FAN LED on exactly while serial says `fan ON` | R2 / R8(b) output |
+| 8 | Lab reaches capacity, one more person enters | `rgb_led` then `buzzer` | nothing | LED shows green → amber → **red**; orange LED gives 3 flashes | R2 / R8(a) outputs |
+| 9 | A PIR wire comes loose | `pir` | in `diagram.json`, delete the `pirB:OUT` connection, restart, walk in | Only `PIR A` lines, no ENTER: the pull-down keeps B "low" instead of floating | A dead sensor misses people but never adds phantom ones |
+| 10 | End of the day, the count has drifted | `lab_demo` | type `count 3`, then `reset` | `COUNT  count  0 / 25` | Stand-in for the dashboard Reset and the 23:00 nightly reset |
+| 11 | Students leave and the lab cools | `bme280` | T 29 → 26 | `T=26.00 °C`. Below 27 °C (or at 80% full or less), so the fan turns off; the 1 °C gap stops it flapping at 28 °C | R8(b) hysteresis |
 
-Steps 6–9 and 12 can also be done in one run with `lab_demo` (above), where the sensors actually drive the sign, buzzer and fan. Switch targets with `python sim/wokwi/wokwi_tool.py select <target> --build` and restart the simulator. If a step fails, the target tells you which part to debug before the real hardware is involved. Every result here is still simulation, so none of it goes in the report as a measurement.
+Steps 6–8 and 11 can also be done in one run with `lab_demo` (above), where the sensors actually drive the sign, buzzer and fan. Switch targets with `python sim/wokwi/wokwi_tool.py select <target> --build` and restart the simulator. If a step fails, the target tells you which part to debug before the real hardware is involved. Every result here is still simulation, so none of it goes in the report as a measurement.
 
 ## Connect the simulation to the back end
 
@@ -185,17 +179,15 @@ lab_demo (Wokwi) --"@mqtt occupancy {...}"--> :4000 --> wokwi_bridge.py --MQTT/T
 
 ## First-run checks (please report back)
 These are the points I could not confirm without running Wokwi:
-1. **ADC scaling.** The Wokwi docs say chip analog outputs use a 5 V reference "regardless of the MCU". Run `mq135` at 420 ppm. If `pin=` isn't about 245 mV, set the `mq` attr `voltScale` to `245 / <printed mV>` in `diagram.json`.
-2. **Relay polarity.** The Wokwi docs contradict themselves about `transistor: "npn"`. In `relay`, the FAN LED must be on when the line says `relay ON`. If it's inverted, change the relay attr `transistor` to `"pnp"` in `diagram.json`. Do **not** change `RELAY_ACTIVE_LOW`, which describes the real board.
-3. **Buzzer sound.** Expect silence on a steady HIGH; the LED is the indicator.
-4. **Serial bridge.** The bridge was tested here against a stand-in TCP server, not against Wokwi itself. With `lab_demo` running, `python tools/wokwi_bridge.py` must print `Serial connected (rfc2217://localhost:4000)`, and the Wokwi serial monitor must still show the sketch's output. If the bridge can't connect, check that `wokwi.toml` contains `rfc2217ServerPort = 4000` and that your Wokwi licence allows it.
+1. **Buzzer sound.** Expect silence on a steady HIGH; the LED is the indicator.
+2. **Serial bridge.** The bridge was tested here against a stand-in TCP server, not against Wokwi itself. With `lab_demo` running, `python tools/wokwi_bridge.py` must print `Serial connected (rfc2217://localhost:4000)`, and the Wokwi serial monitor must still show the sketch's output. If the bridge can't connect, check that `wokwi.toml` contains `rfc2217ServerPort = 4000` and that your Wokwi licence allows it.
 
 ## Maintaining the chips
 ```bash
 python sim/wokwi/wokwi_tool.py build-chips   # clang + wasm-ld (lld); downloads wokwi-api.h if missing
 python sim/wokwi/wokwi_tool.py test-chips    # node; must print "all chip checks passed"
 ```
-The compiled `.chip.wasm` files are committed so teammates without clang can run the simulation. Rebuild and re-test whenever a `.chip.c` changes.
+The compiled `.chip.wasm` file is committed so teammates without clang can run the simulation. Rebuild and re-test whenever a `.chip.c` changes.
 
 ## Coming with later phases
 - **Phase 2:** a `door-node` target. Count by clicking the two PIRs, and check that the node only deep-sleeps with a count of 0 and wakes on either PIR (ext1).

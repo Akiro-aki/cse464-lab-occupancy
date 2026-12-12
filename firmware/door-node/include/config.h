@@ -15,10 +15,13 @@ constexpr uint32_t I2C_CLOCK_HZ = 400000;  // the BME280 handles 400 kHz
 // doorway, B the inside half. Both are RTC-capable pins, so either can wake the chip from deep sleep (ext1).
 constexpr int PIN_PIR_A  = 27;  // outside
 constexpr int PIN_PIR_B  = 13;  // inside (not a strapping pin, no boot-time output)
-constexpr int PIN_MQ135  = 34;  // ADC1 only: ADC2 pins stop working once Wi-Fi is on
-constexpr int PIN_LED    = 18;  // WS2812 DIN through 330 Ω
+// Status sign: one 5 mm common-cathode RGB LED. Each colour leg has its own resistor and PWM pin.
+constexpr int PIN_LED_R  = 18;  // red leg through 220 Ω
+constexpr int PIN_LED_G  = 19;  // green leg through 100 Ω
+constexpr int PIN_LED_B  = 23;  // blue leg through 100 Ω
 constexpr int PIN_BUZZER = 25;  // NPN base through 1 kΩ, buzzer on the low side
-constexpr int PIN_RELAY  = 26;  // relay module IN
+// For now the fan is a stand-in LED (D26 -> 220 Ω -> LED -> GND). Later: relay module IN, fan on the relay.
+constexpr int PIN_FAN    = 26;
 
 // ---------------------------------------------------------------------------
 // Door counting with two PIRs (plan §6.3)
@@ -41,26 +44,15 @@ static_assert(DOOR_CROSSING_TIMEOUT_MS > PIR_HOLD_MS + 2000,
               "DOOR_CROSSING_TIMEOUT_MS must be longer than the PIR hold time plus a walking margin");
 
 // ---------------------------------------------------------------------------
-// MQ-135 air-quality index (plan §6.6). This is an approximate CO2-equivalent, NOT true CO2 ppm.
-// ---------------------------------------------------------------------------
-constexpr float MQ_DIVIDER_RATIO = 1.5f;   // 10k (top) / 20k (bottom): V_AO = V_pin * (30/20)
-constexpr float MQ_VC_VOLTS      = 5.0f;   // module supply
-// Load resistor ON THE MODULE: read the SMD code near the pot. "102" = 1 kΩ, "103" = 10 kΩ.
-constexpr float MQ_RL_KOHM       = 1.0f;
-// R0 = sensor resistance in fresh outdoor air (~420 ppm). Get it from the mq135 bring-up env
-// after >= several hours of preheat. The placeholder below WILL give wrong ppm until replaced.
-constexpr float MQ_R0_KOHM       = 20.0f;
-constexpr float MQ_CURVE_A       = 116.6020682f;  // curve fit from the open-source MQ135 library
-constexpr float MQ_CURVE_B       = -2.769034857f;
-constexpr float MQ_CLEAN_AIR_PPM = 420.0f;
-
-// ---------------------------------------------------------------------------
 // Actuators
 // ---------------------------------------------------------------------------
-constexpr uint8_t LED_COUNT      = 16;
-constexpr uint8_t LED_BRIGHTNESS = 77;     // ~30% of 255 keeps the ring under ~300 mA (plan §5)
-// Many cheap relay modules switch ON when IN is pulled LOW. Check yours with the relay bring-up env.
-constexpr bool    RELAY_ACTIVE_LOW = false;
+// RGB LED duty cycles (analogWrite, 0-255). Common cathode, so a higher value = brighter.
+// Amber is red plus a little green; green looks much brighter than red to the eye, so tune
+// LED_AMBER_GREEN by eye until amber is clearly different from both green and red.
+constexpr uint8_t LED_AMBER_GREEN = 60;
+// true = the fan output is ON when D26 is LOW. Keep false for the stand-in LED. Many cheap relay modules
+// switch ON when IN is pulled LOW: when the relay comes back, check it with the fan bring-up env.
+constexpr bool    FAN_ACTIVE_LOW = false;
 
 // ---------------------------------------------------------------------------
 // Rules (plan §6.4 sign, §8.3 ventilation)

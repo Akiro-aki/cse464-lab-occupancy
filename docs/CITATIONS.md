@@ -11,10 +11,9 @@ Versions are the ones PlatformIO and pip actually resolved on 2026-12-04. Re-che
 | PlatformIO `espressif32` platform | 6.9.0 | Apache-2.0 | all firmware | https://github.com/platformio/platform-espressif32 |
 | Arduino core for ESP32 (`framework-arduinoespressif32`) | 2.0.17 (IDF 4.4) | LGPL-2.1 | all firmware (Wire, Preferences, analogReadMilliVolts) | https://github.com/espressif/arduino-esp32 |
 | ESP-IDF `esp-mqtt` (`mqtt_client.h`), `esp-tls`, mbedTLS | bundled with IDF 4.4 | Apache-2.0 | door-node MQTT/TLS (Phase 2) | https://github.com/espressif/esp-mqtt |
-| Adafruit BME280 Library | 2.3.0 | BSD | bme280, mq135, door-node | https://github.com/adafruit/Adafruit_BME280_Library |
+| Adafruit BME280 Library | 2.3.0 | BSD | bme280, lab_demo, door-node | https://github.com/adafruit/Adafruit_BME280_Library |
 | Adafruit Unified Sensor | 1.1.15 | Apache-2.0 | dependency of BME280 | https://github.com/adafruit/Adafruit_Sensor |
 | Adafruit BusIO | 1.17.4 | MIT | dependency of BME280 | https://github.com/adafruit/Adafruit_BusIO |
-| Adafruit NeoPixel | 1.15.6 | LGPL-3.0 | ws2812, door-node | https://github.com/adafruit/Adafruit_NeoPixel |
 | Unity test framework (via PlatformIO) | 2.6.1 | MIT | door-node native tests (`pio test -e native`) | https://github.com/ThrowTheSwitch/Unity |
 
 _Phase 2 adds ArduinoJson; Phase 4 adds Adafruit INA219. Add their rows when they land._
@@ -24,15 +23,10 @@ _Phase 2 adds ArduinoJson; Phase 4 adds Adafruit INA219. Add their rows when the
 | What | Where in our code | Source |
 |---|---|---|
 | HC-SR501 behaviour: repeat-trigger jumper (H), hold time adjustable from about 3 s, ~2.5 s blocking time after OUT drops, 4.5–20 V supply with a 3.3 V output, ~60 s settling after power-up | `config.h` `PIR_HOLD_MS`, `pir` sketch, plan §4.6, `docs/wiring.md` | HC-SR501 PIR motion detector datasheet (as distributed by module sellers, e.g. the "HC-SR501 PIR MOTION DETECTOR" sheet) and Adafruit's "PIR Motion Sensor" guide, https://learn.adafruit.com/pir-passive-infrared-proximity-motion-sensor. **Our `PIR_HOLD_MS` must be replaced by the value measured on our own modules.** |
-| MQ-135 curve fit `ppm = a·(Rs/R0)^b`, a = 116.6020682, b = −2.769034857 | `config.h` `MQ_CURVE_A/B`, `AirQuality.cpp` | G. Krocker, *MQ135* Arduino library, https://github.com/GeorgK/MQ135 (GPL-3.0; only the numeric constants are used, no code copied) |
-| MQ-135 temperature/humidity correction constants | `AirQuality.cpp` `correctionFactor()` | same MQ135 library (derived from the Hanwei MQ-135 datasheet curves) |
-| MQ-135 load-resistor relation Rs = RL·(Vc − V)/V | `AirQuality.cpp` | Hanwei MQ-135 datasheet (standard voltage-divider relation) |
-| Air-quality words Good < 1000, Fair 1000–2000, Poor > 2000 ppm (applied to our approximate MQ-135 index) | `backend/student-app/app.js` `describeAir()`, staff dashboard gauge colours in `flows.json` | German Environment Agency (Umweltbundesamt), Ad-hoc-Arbeitsgruppe Innenraumrichtwerte, "Gesundheitliche Bewertung von Kohlendioxid in der Innenraumluft", *Bundesgesundheitsblatt* 51:1358–1369, 2008: < 1000 ppm harmless, 1000–2000 ppm elevated, > 2000 ppm unacceptable. https://www.umweltbundesamt.de/sites/default/files/medien/pdfs/kohlendioxid_2008.pdf |
 | Node-RED settings: `adminAuth` with custom `users`/`authenticate` functions, `httpNodeMiddleware`, Dashboard 2.0 `dashboard.middleware`, `credentialSecret`, `${ENV}` in credentials | `backend/nodered/settings.js`, `flows_cred.json` | Node-RED documentation, "Securing Node-RED" and "Using environment variables", https://nodered.org/docs/user-guide/runtime/securing-node-red ; Dashboard 2.0 `dashboard.ioMiddleware` setting, read from its source (`nodes/config/ui_base.js`) |
 | Grafana provisioning file format, Flux queries (`aggregateWindow`, `fill(usePrevious)`, `date.hour`, `timezone.location`) | `backend/grafana/` | Grafana docs "Provision Grafana", https://grafana.com/docs/grafana/latest/administration/provisioning/ ; InfluxData Flux docs, https://docs.influxdata.com/flux/ |
-| ~420 ppm outdoor CO₂ baseline for R₀ calibration | `config.h` `MQ_CLEAN_AIR_PPM` | NOAA Global Monitoring Laboratory, atmospheric CO₂ trends, https://gml.noaa.gov/ccgg/trends/ |
 | ADC1-only while Wi-Fi is on; GPIO34 input-only; RTC pins (GPIO27, GPIO13) for ext0/ext1 wake; strapping pins to avoid; ~10 µA deep sleep | `config.h`, plan §5 / §10 | Espressif *ESP32 Series Datasheet* and ESP-IDF *Sleep Modes* / *ADC* guides |
-| WS2812 300–500 Ω series resistor and bulk capacitor | `docs/wiring.md` | Adafruit NeoPixel Überguide, "Best Practices" |
+| RGB LED resistor values (R = (3.3 V − V_f) / I, typical V_f ≈ 2.0 V red, ≈ 3.0–3.2 V green/blue) | `config.h`, `docs/wiring.md`, plan §5 | Typical 5 mm common-cathode RGB LED datasheet values; check the seller's datasheet for yours |
 | BME280 register map, compensation formulas (floating-point, datasheet §8.1) and the example calibration coefficients | `sim/wokwi/chips/bme280.chip.c` | Bosch Sensortec *BME280 datasheet*; checked against the Adafruit library's integer formulas in `test_chips.mjs` |
 
 ## 3. Simulation
@@ -41,7 +35,7 @@ _Phase 2 adds ArduinoJson; Phase 4 adds Adafruit INA219. Add their rows when the
 |---|---|---|---|---|
 | Wokwi simulator (VS Code extension or wokwi.com) | current | proprietary, free licence for community use | `sim/wokwi/` | https://wokwi.com, docs https://docs.wokwi.com |
 | `wokwi-api.h` (Wokwi Chips API header) | API v1 | from Wokwi (downloaded at build time, not committed) | custom chips | https://wokwi.com/api/chips/wokwi-api.h |
-| ESP32 DevKitC v4 board definition (pin names) | — | — | `diagram.json` pin names checked against it | https://github.com/wokwi/wokwi-boards |
+| Wokwi ESP32 DevKit V1 part (`wokwi-esp32-devkit-v1`, pin names) | main branch, 2026-12-12 | MIT | `diagram.json` pin names checked against it | https://github.com/wokwi/wokwi-elements/blob/main/src/esp32-devkit-v1-element.ts |
 | clang / wasm-ld (LLVM) | system | Apache-2.0 with LLVM exception | compiling chips to WebAssembly | https://llvm.org |
 | Node.js | system | MIT | `test_chips.mjs` | https://nodejs.org |
 | Wokwi for VS Code RFC2217 serial server (`rfc2217ServerPort`) | current | as Wokwi above | `wokwi_tool.py select`, `tools/wokwi_bridge.py` | https://docs.wokwi.com/vscode/project-config ; Private IoT Gateway / `host.wokwi.internal` (paid, not used): https://docs.wokwi.com/guides/esp32-wifi |
@@ -92,5 +86,7 @@ The handout requires citing AI assistants. Suggested reference: *Anthropic, "Cla
 | 2026-12-11 | Claude Code (Claude Opus 5.5) | Wokwi simulation → back end over the serial port: `tools/wokwi_bridge.py`; `lab_demo` `@mqtt` output, `fan on/off/auto` and bridge heartbeat; `rfc2217ServerPort` in `wokwi_tool.py`; `pyserial` in `tools/requirements.txt`; sim/wokwi README section, backend guide §3.1b, README, walkthrough §4b | |
 | 2026-12-11 | Claude Code (Claude Opus 5.5) | Adjustable fan rule (team request): Node-RED *read fan rule*, *fan rule command*, *set fan rule (admin)* inject, dashboard boxes + *show fan rule*; ventilation rule takes per-lab `on_c` / `busy_pct`; tests; `cmd/fan_rule` in plan §7.2/§8.3; `FAN_BUSY_PERCENT` in `config.h`; `lab_demo` `fanrule` command and bridge translation; bridge "simulation paused" warning; backend guide, Wokwi README, walkthrough | |
 | 2026-12-11 | Claude Code (Claude Opus 5.5) | README "Run everything: step by step" guide; plan §4.1/§4.5 prices re-checked (Electra product pages, Makers via search results) and totals recalculated; doc consistency pass for the adjustable fan rule | |
+| 2026-12-12 | Claude Code (Claude Opus 5.5) | Real hardware: 30-pin DevKit V1 board (`esp32doit-devkit-v1`, Wokwi `wokwi-esp32-devkit-v1`), USB-only power budget, connection table in `docs/wiring.md`; WS2812 ring replaced by a common-cathode RGB LED: `config.h` pins, new `rgb_led` bring-up (replaces `ws2812`), `lab_demo` sign, `diagram.json` (`wokwi-rgb-led`), plan §4/§5/§6, docs | |
+| 2026-12-12 | Claude Code (Claude Opus 5.5) | MQ-135 removed (team decision): `AirQuality.*`, `mq135` bring-up, the Wokwi MQ-135 chip and its test deleted; `MQ_*` constants removed from `config.h`; `aq_ppm`/`aq_raw` removed from `lab_demo`, Node-RED (validate, InfluxDB, dashboard gauge), Grafana, student app, `fake_node.py`. Fan is a stand-in LED on GPIO26 for now: `PIN_FAN`/`FAN_ACTIVE_LOW` (renamed from `PIN_RELAY`/`RELAY_ACTIVE_LOW`), `relay` bring-up renamed `fan`, relay removed from `diagram.json`. Plan §2–§6/§7.2/§8/§10/§13/§15, docs | |
 
 Rule for the team: a file listed here is **not done** until a named member has read it, can explain every line, and has tested it on hardware or with the native tests.

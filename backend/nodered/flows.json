@@ -203,7 +203,7 @@
     "type": "function",
     "z": "tab_ingest",
     "name": "check message",
-    "func": "// Check every message against the topic contract (plan §7.2) before it is stored or acted on.\n// Output 1: good messages, with msg.kind (\"env\", \"occupancy\", ...), msg.lab and msg.payload as an object.\n// Output 2: rejected messages, with msg.reason (also logged as a warning in `docker compose logs`).\n// count and capacity are OPTIONAL in occupancy: a presence-only sensor can't count (plan §4.6).\n\nconst STATUSES = [\"available\", \"almost_full\", \"full\", \"occupied\", \"vacant\"];\nconst NODE_STATES = [\"online\", \"offline\", \"sleep\"];\nconst YEAR_2020_MS = 1577836800000;\nconst YEAR_2100_MS = 4102444800000;\n\nfunction reject(reason) {\n    node.warn(\"Rejected \" + msg.topic + \": \" + reason);\n    msg.reason = reason;\n    return [null, msg];\n}\nfunction isNum(v, min, max) { return typeof v === \"number\" && isFinite(v) && v >= min && v <= max; }\nfunction optNum(v, min, max) { return v === undefined || isNum(v, min, max); }\nfunction isInt(v, min, max) { return Number.isInteger(v) && v >= min && v <= max; }\nfunction optInt(v, min, max) { return v === undefined || isInt(v, min, max); }\n\n// Topic layout: cse464/<building>/<lab>/<kind>\nconst parts = msg.topic.split(\"/\");\nif (parts.length < 4 || parts[0] !== \"cse464\") {\n    return reject(\"unexpected topic\");\n}\nconst kind = parts.slice(3).join(\"/\");\nif (kind.startsWith(\"cmd/\")) {\n    return null;  // our own commands come back to us through cse464/#; they are not sensor data\n}\n\nlet data;\ntry {\n    data = JSON.parse(msg.payload);\n} catch (e) {\n    return reject(\"not JSON\");\n}\nif (data === null || typeof data !== \"object\" || Array.isArray(data)) {\n    return reject(\"not a JSON object\");\n}\n\nlet problem = null;\nif (kind === \"occupancy\") {\n    if (!STATUSES.includes(data.status)) problem = \"status missing or unknown\";\n    else if (!optInt(data.count, 0, 1000)) problem = \"count out of range\";\n    else if (!optInt(data.capacity, 1, 1000)) problem = \"capacity out of range\";\n} else if (kind === \"door/event\") {\n    if (!isInt(data.seq, 0, 4294967295)) problem = \"seq missing\";\n    else if (data.dir !== \"in\" && data.dir !== \"out\") problem = \"dir must be in or out\";\n    else if (!optInt(data.count, 0, 1000)) problem = \"count out of range\";\n} else if (kind === \"env\") {\n    if (!optNum(data.t, -40, 85) || !optNum(data.rh, 0, 100) || !optNum(data.p, 300, 1100) ||\n        !optNum(data.aq_ppm, 0, 10000) || !optNum(data.aq_raw, 0, 5000)) problem = \"env value out of range\";\n    else if (data.t === undefined && data.rh === undefined && data.aq_ppm === undefined) problem = \"env has no readings\";\n} else if (kind === \"node/status\") {\n    if (!NODE_STATES.includes(data.state)) problem = \"state missing or unknown\";\n} else if (kind === \"actuator/state\") {\n    if (data.fan !== undefined && typeof data.fan !== \"boolean\") problem = \"fan must be true or false\";\n    else if (data.buzzer !== undefined && typeof data.buzzer !== \"boolean\") problem = \"buzzer must be true or false\";\n    else if (data.sign !== undefined && typeof data.sign !== \"string\") problem = \"sign must be text\";\n} else {\n    problem = \"unknown topic\";\n}\nif (!problem && data.ts !== undefined && !isNum(data.ts, YEAR_2020_MS, YEAR_2100_MS)) {\n    problem = \"ts must be epoch milliseconds\";\n}\nif (problem) {\n    return reject(problem);\n}\n\nconst key = parts[1] + \"/\" + parts[2];\n\n// QoS 1 means \"at least once\", so the same door event can arrive twice. Drop a seq we already saw for\n// this lab in the last minute. (Only a minute, because seq restarts at 0 when the node reboots.)\nif (kind === \"door/event\") {\n    const seen = context.get(\"seen\") || {};\n    const now = Date.now();\n    const recent = (seen[key] || []).filter(function (e) { return now - e.at < 60000; });\n    const duplicate = recent.some(function (e) { return e.seq === data.seq; });\n    if (duplicate) {\n        msg.reason = \"duplicate seq \" + data.seq;\n        return [null, msg];\n    }\n    recent.push({ seq: data.seq, at: now });\n    seen[key] = recent;\n    context.set(\"seen\", seen);\n}\n\nmsg.kind = kind;\nmsg.lab = { building: parts[1], lab: parts[2], key: key };\nmsg.payload = data;\nreturn [msg, null];\n",
+    "func": "// Check every message against the topic contract (plan §7.2) before it is stored or acted on.\n// Output 1: good messages, with msg.kind (\"env\", \"occupancy\", ...), msg.lab and msg.payload as an object.\n// Output 2: rejected messages, with msg.reason (also logged as a warning in `docker compose logs`).\n// count and capacity are OPTIONAL in occupancy: a presence-only sensor can't count (plan §4.6).\n\nconst STATUSES = [\"available\", \"almost_full\", \"full\", \"occupied\", \"vacant\"];\nconst NODE_STATES = [\"online\", \"offline\", \"sleep\"];\nconst YEAR_2020_MS = 1577836800000;\nconst YEAR_2100_MS = 4102444800000;\n\nfunction reject(reason) {\n    node.warn(\"Rejected \" + msg.topic + \": \" + reason);\n    msg.reason = reason;\n    return [null, msg];\n}\nfunction isNum(v, min, max) { return typeof v === \"number\" && isFinite(v) && v >= min && v <= max; }\nfunction optNum(v, min, max) { return v === undefined || isNum(v, min, max); }\nfunction isInt(v, min, max) { return Number.isInteger(v) && v >= min && v <= max; }\nfunction optInt(v, min, max) { return v === undefined || isInt(v, min, max); }\n\n// Topic layout: cse464/<building>/<lab>/<kind>\nconst parts = msg.topic.split(\"/\");\nif (parts.length < 4 || parts[0] !== \"cse464\") {\n    return reject(\"unexpected topic\");\n}\nconst kind = parts.slice(3).join(\"/\");\nif (kind.startsWith(\"cmd/\")) {\n    return null;  // our own commands come back to us through cse464/#; they are not sensor data\n}\n\nlet data;\ntry {\n    data = JSON.parse(msg.payload);\n} catch (e) {\n    return reject(\"not JSON\");\n}\nif (data === null || typeof data !== \"object\" || Array.isArray(data)) {\n    return reject(\"not a JSON object\");\n}\n\nlet problem = null;\nif (kind === \"occupancy\") {\n    if (!STATUSES.includes(data.status)) problem = \"status missing or unknown\";\n    else if (!optInt(data.count, 0, 1000)) problem = \"count out of range\";\n    else if (!optInt(data.capacity, 1, 1000)) problem = \"capacity out of range\";\n} else if (kind === \"door/event\") {\n    if (!isInt(data.seq, 0, 4294967295)) problem = \"seq missing\";\n    else if (data.dir !== \"in\" && data.dir !== \"out\") problem = \"dir must be in or out\";\n    else if (!optInt(data.count, 0, 1000)) problem = \"count out of range\";\n} else if (kind === \"env\") {\n    if (!optNum(data.t, -40, 85) || !optNum(data.rh, 0, 100) || !optNum(data.p, 300, 1100)) problem = \"env value out of range\";\n    else if (data.t === undefined && data.rh === undefined) problem = \"env has no readings\";\n} else if (kind === \"node/status\") {\n    if (!NODE_STATES.includes(data.state)) problem = \"state missing or unknown\";\n} else if (kind === \"actuator/state\") {\n    if (data.fan !== undefined && typeof data.fan !== \"boolean\") problem = \"fan must be true or false\";\n    else if (data.buzzer !== undefined && typeof data.buzzer !== \"boolean\") problem = \"buzzer must be true or false\";\n    else if (data.sign !== undefined && typeof data.sign !== \"string\") problem = \"sign must be text\";\n} else {\n    problem = \"unknown topic\";\n}\nif (!problem && data.ts !== undefined && !isNum(data.ts, YEAR_2020_MS, YEAR_2100_MS)) {\n    problem = \"ts must be epoch milliseconds\";\n}\nif (problem) {\n    return reject(problem);\n}\n\nconst key = parts[1] + \"/\" + parts[2];\n\n// QoS 1 means \"at least once\", so the same door event can arrive twice. Drop a seq we already saw for\n// this lab in the last minute. (Only a minute, because seq restarts at 0 when the node reboots.)\nif (kind === \"door/event\") {\n    const seen = context.get(\"seen\") || {};\n    const now = Date.now();\n    const recent = (seen[key] || []).filter(function (e) { return now - e.at < 60000; });\n    const duplicate = recent.some(function (e) { return e.seq === data.seq; });\n    if (duplicate) {\n        msg.reason = \"duplicate seq \" + data.seq;\n        return [null, msg];\n    }\n    recent.push({ seq: data.seq, at: now });\n    seen[key] = recent;\n    context.set(\"seen\", seen);\n}\n\nmsg.kind = kind;\nmsg.lab = { building: parts[1], lab: parts[2], key: key };\nmsg.payload = data;\nreturn [msg, null];\n",
     "outputs": 2,
     "timeout": 0,
     "noerr": 0,
@@ -229,7 +229,7 @@
     "type": "function",
     "z": "tab_ingest",
     "name": "to InfluxDB point",
-    "func": "// Turn one checked message into an InfluxDB point: msg.measurement + msg.payload = [fields, tags].\n// Tags (building, lab) are indexed, so Grafana can filter by lab quickly; fields hold the values.\nconst MEASUREMENT = {\n    \"occupancy\": \"occupancy\",\n    \"door/event\": \"door_event\",\n    \"env\": \"env\",\n    \"node/status\": \"node_status\",\n    \"actuator/state\": \"actuator\"\n};\nconst d = msg.payload;\nconst fields = {};\n\n// Copy only the values that are present, so an optional field never turns into a fake 0.\nfunction copy(name) {\n    if (d[name] !== undefined) {\n        fields[name] = d[name];\n    }\n}\n\nif (msg.kind === \"occupancy\") {\n    copy(\"status\");\n    copy(\"count\");\n    copy(\"capacity\");\n    // occupied: 1 = someone inside, 0 = empty. It works for a counting AND a presence-only sensor, so\n    // history charts keep working whichever sensor we end up with.\n    if (typeof d.count === \"number\") {\n        fields.occupied = d.count > 0 ? 1 : 0;\n    } else if (d.status === \"vacant\") {\n        fields.occupied = 0;\n    } else if (d.status === \"occupied\" || d.status === \"almost_full\" || d.status === \"full\") {\n        fields.occupied = 1;\n    }\n} else if (msg.kind === \"door/event\") {\n    copy(\"seq\");\n    copy(\"dir\");\n    copy(\"count\");\n} else if (msg.kind === \"env\") {\n    copy(\"t\");\n    copy(\"rh\");\n    copy(\"p\");\n    copy(\"aq_ppm\");\n    copy(\"aq_raw\");\n} else if (msg.kind === \"node/status\") {\n    copy(\"state\");\n    copy(\"rssi\");\n    copy(\"uptime\");\n    copy(\"fw\");\n} else if (msg.kind === \"actuator/state\") {\n    copy(\"fan\");\n    copy(\"buzzer\");\n    copy(\"sign\");\n}\n\n// Use the node's own timestamp (epoch ms, plan §7.2) so buffered events land at the right time.\nif (typeof d.ts === \"number\") {\n    fields.time = d.ts;\n}\n\nmsg.measurement = MEASUREMENT[msg.kind];\nmsg.payload = [fields, { building: msg.lab.building, lab: msg.lab.lab }];\nreturn msg;\n",
+    "func": "// Turn one checked message into an InfluxDB point: msg.measurement + msg.payload = [fields, tags].\n// Tags (building, lab) are indexed, so Grafana can filter by lab quickly; fields hold the values.\nconst MEASUREMENT = {\n    \"occupancy\": \"occupancy\",\n    \"door/event\": \"door_event\",\n    \"env\": \"env\",\n    \"node/status\": \"node_status\",\n    \"actuator/state\": \"actuator\"\n};\nconst d = msg.payload;\nconst fields = {};\n\n// Copy only the values that are present, so an optional field never turns into a fake 0.\nfunction copy(name) {\n    if (d[name] !== undefined) {\n        fields[name] = d[name];\n    }\n}\n\nif (msg.kind === \"occupancy\") {\n    copy(\"status\");\n    copy(\"count\");\n    copy(\"capacity\");\n    // occupied: 1 = someone inside, 0 = empty. It works for a counting AND a presence-only sensor, so\n    // history charts keep working whichever sensor we end up with.\n    if (typeof d.count === \"number\") {\n        fields.occupied = d.count > 0 ? 1 : 0;\n    } else if (d.status === \"vacant\") {\n        fields.occupied = 0;\n    } else if (d.status === \"occupied\" || d.status === \"almost_full\" || d.status === \"full\") {\n        fields.occupied = 1;\n    }\n} else if (msg.kind === \"door/event\") {\n    copy(\"seq\");\n    copy(\"dir\");\n    copy(\"count\");\n} else if (msg.kind === \"env\") {\n    copy(\"t\");\n    copy(\"rh\");\n    copy(\"p\");\n} else if (msg.kind === \"node/status\") {\n    copy(\"state\");\n    copy(\"rssi\");\n    copy(\"uptime\");\n    copy(\"fw\");\n} else if (msg.kind === \"actuator/state\") {\n    copy(\"fan\");\n    copy(\"buzzer\");\n    copy(\"sign\");\n}\n\n// Use the node's own timestamp (epoch ms, plan §7.2) so buffered events land at the right time.\nif (typeof d.ts === \"number\") {\n    fields.time = d.ts;\n}\n\nmsg.measurement = MEASUREMENT[msg.kind];\nmsg.payload = [fields, { building: msg.lab.building, lab: msg.lab.lab }];\nreturn msg;\n",
     "outputs": 1,
     "timeout": 0,
     "noerr": 0,
@@ -647,8 +647,8 @@
     "type": "function",
     "z": "tab_dash",
     "name": "pick dashboard lab",
-    "func": "// Send the dashboard lab's values to the right widget. Outputs:\n// 1 people, 2 status, 3 node, 4 temperature, 5 humidity, 6 air quality, 7 fan.\n// Which lab is shown: DASHBOARD_LAB in docker-compose.yml (e.g. \"eng2/lab301\", or \"sim/sim01\" for tests).\nif (msg.lab.key !== env.get(\"DASHBOARD_LAB\")) {\n    return null;\n}\nconst d = msg.payload;\nconst STATUS_TEXT = {\n    available: \"Available\", almost_full: \"Almost full\", full: \"FULL\",\n    occupied: \"Occupied\", vacant: \"Vacant\"\n};\nconst out = [null, null, null, null, null, null, null];\n\nif (msg.kind === \"occupancy\") {\n    // With a counting sensor show \"17 / 25\"; a presence-only sensor has no count (plan §4.6).\n    if (typeof d.count === \"number\") {\n        out[0] = { payload: typeof d.capacity === \"number\" ? d.count + \" / \" + d.capacity : String(d.count) };\n    } else {\n        out[0] = { payload: \"no count (presence sensor)\" };\n    }\n    out[1] = { payload: STATUS_TEXT[d.status] };\n} else if (msg.kind === \"node/status\") {\n    let text = d.state;\n    if (typeof d.rssi === \"number\") {\n        text += \" (Wi-Fi \" + d.rssi + \" dBm)\";\n    }\n    out[2] = { payload: text };\n} else if (msg.kind === \"env\") {\n    if (typeof d.t === \"number\") out[3] = { payload: d.t };\n    if (typeof d.rh === \"number\") out[4] = { payload: d.rh };\n    if (typeof d.aq_ppm === \"number\") out[5] = { payload: d.aq_ppm };\n} else if (msg.kind === \"actuator/state\" && typeof d.fan === \"boolean\") {\n    out[6] = { payload: d.fan ? \"ON\" : \"OFF\" };\n}\nreturn out;\n",
-    "outputs": 7,
+    "func": "// Send the dashboard lab's values to the right widget. Outputs:\n// 1 people, 2 status, 3 node, 4 temperature, 5 humidity, 6 fan.\n// Which lab is shown: DASHBOARD_LAB in docker-compose.yml (e.g. \"eng2/lab301\", or \"sim/sim01\" for tests).\nif (msg.lab.key !== env.get(\"DASHBOARD_LAB\")) {\n    return null;\n}\nconst d = msg.payload;\nconst STATUS_TEXT = {\n    available: \"Available\", almost_full: \"Almost full\", full: \"FULL\",\n    occupied: \"Occupied\", vacant: \"Vacant\"\n};\nconst out = [null, null, null, null, null, null];\n\nif (msg.kind === \"occupancy\") {\n    // With a counting sensor show \"17 / 25\"; a presence-only sensor has no count (plan §4.6).\n    if (typeof d.count === \"number\") {\n        out[0] = { payload: typeof d.capacity === \"number\" ? d.count + \" / \" + d.capacity : String(d.count) };\n    } else {\n        out[0] = { payload: \"no count (presence sensor)\" };\n    }\n    out[1] = { payload: STATUS_TEXT[d.status] };\n} else if (msg.kind === \"node/status\") {\n    let text = d.state;\n    if (typeof d.rssi === \"number\") {\n        text += \" (Wi-Fi \" + d.rssi + \" dBm)\";\n    }\n    out[2] = { payload: text };\n} else if (msg.kind === \"env\") {\n    if (typeof d.t === \"number\") out[3] = { payload: d.t };\n    if (typeof d.rh === \"number\") out[4] = { payload: d.rh };\n} else if (msg.kind === \"actuator/state\" && typeof d.fan === \"boolean\") {\n    out[5] = { payload: d.fan ? \"ON\" : \"OFF\" };\n}\nreturn out;\n",
+    "outputs": 6,
     "timeout": 0,
     "noerr": 0,
     "initialize": "",
@@ -671,9 +671,6 @@
       ],
       [
         "w_rh"
-      ],
-      [
-        "w_aq"
       ],
       [
         "w_fan"
@@ -843,52 +840,6 @@
     "className": "",
     "x": 600,
     "y": 200,
-    "wires": []
-  },
-  {
-    "id": "w_aq",
-    "type": "ui-gauge",
-    "z": "tab_dash",
-    "name": "Air quality (approx.)",
-    "group": "grp_env",
-    "order": 3,
-    "value": "payload",
-    "valueType": "msg",
-    "width": 2,
-    "height": 3,
-    "gtype": "gauge-half",
-    "gstyle": "needle",
-    "title": "Air quality (approx.)",
-    "alwaysShowTitle": false,
-    "floatingTitlePosition": "top-left",
-    "units": "ppm",
-    "icon": "",
-    "prefix": "",
-    "suffix": "",
-    "segments": [
-      {
-        "from": "400",
-        "color": "#1b8a3a"
-      },
-      {
-        "from": "1000",
-        "color": "#b86e00"
-      },
-      {
-        "from": "2000",
-        "color": "#c62828"
-      }
-    ],
-    "min": 400,
-    "max": 3000,
-    "sizeThickness": 16,
-    "sizeGap": 4,
-    "sizeKeyThickness": 8,
-    "styleRounded": true,
-    "styleGlow": false,
-    "className": "",
-    "x": 600,
-    "y": 240,
     "wires": []
   },
   {

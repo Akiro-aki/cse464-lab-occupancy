@@ -1,6 +1,6 @@
 # CSE464 Smart Lab Occupancy Monitor
 
-A door-mounted ESP32 counts people with two PIR sensors placed one after the other across the doorway, watches air quality with an MQ-135 and a BME280, and drives a green/amber/red LED sign, a buzzer and a fan relay. It streams everything over MQTT/TLS to Mosquitto, Node-RED, InfluxDB and Grafana.
+A door-mounted ESP32 counts people with two PIR sensors placed one after the other across the doorway, reads temperature and humidity with a BME280, and drives a green/amber/red LED sign, a buzzer and a fan (a stand-in LED for now). It streams everything over MQTT/TLS to Mosquitto, Node-RED, InfluxDB and Grafana.
 
 The full design is in **[Lab_Occupancy_IoT_Project_Plan.md](Lab_Occupancy_IoT_Project_Plan.md)**, which is the source of truth for pins, topics and thresholds. The course requirements (R1–R10, report structure, grading, rules) are in **[CSE464_CourseProject.pdf](CSE464_CourseProject.pdf)**.
 
@@ -15,7 +15,7 @@ The full design is in **[Lab_Occupancy_IoT_Project_Plan.md](Lab_Occupancy_IoT_Pr
 | `certs/` | OpenSSL scripts for our own CA and server certificate (output is git-ignored) |
 | `tools/` | Python: `fake_node.py` (simulated door node), `wokwi_bridge.py` (connects the Wokwi simulation to the back end); later latency / packet-loss / accuracy / energy analysis |
 | `docs/` | Wiring notes (`wiring.md`), back-end setup and operation guide (`backend-guide.md`), file-by-file walkthrough, citations, report figures |
-| `sim/wokwi/` | Wokwi simulation of the whole node (VS Code or wokwi.com), with custom chips for the BME280 and MQ-135 |
+| `sim/wokwi/` | Wokwi simulation of the whole node (VS Code or wokwi.com), with a custom chip for the BME280 |
 
 ## Run everything: step by step
 
@@ -82,7 +82,7 @@ python tools/fake_node.py --manual        # type i (in), o (out), i 3, 12 (jump 
 ```
 It publishes as lab `sim/sim01`.
 
-**B. The Wokwi simulation of the whole node (PIRs you click, temperature and air sliders, ring, buzzer, fan).**
+**B. The Wokwi simulation of the whole node (PIRs you click, temperature and air sliders, RGB LED, buzzer, fan).**
 1. `python sim/wokwi/wokwi_tool.py select lab_demo --build`
 2. In VS Code: F1 → *Wokwi: Select Config File* → `sim/wokwi/wokwi.toml` (first time only), then F1 → *Wokwi: Start Simulator*. **Keep the simulator tab visible** (e.g. right-click the tab → *Move into New Window*): Wokwi pauses a hidden simulation, and then nothing reaches the dashboard.
 3. In a terminal at the repo root:
@@ -150,16 +150,15 @@ pio run -e i2c_scan -t upload && pio device monitor      # Ctrl+C to quit the mo
 |---|---|---|
 | `i2c_scan` | I2C bus | `found 0x76 BME280…` (0x77 on some boards) |
 | `bme280` | BME280 | `T=24.31 °C  RH=45.2 %  P=1012.4 hPa` every 2 s; warns if the board is really a BMP280 |
-| `mq135` | MQ-135 on GPIO34 | `pin= 812 mV  AO=1.218 V  Rs=  3.11 kOhm  index= … ppm \| R0 if this is fresh air: 4.94 kOhm (avg of 30: 4.90)`. The ppm index means nothing until `MQ_R0_KOHM` is calibrated |
 | `pir` | Door PIRs: A (outside) on GPIO27, B (inside) on GPIO13 | `PIR A (outside) HIGH`, then `PIR B (inside) HIGH`, each `low (was HIGH for 3.20 s)`, then `>>> ENTER (in 1, out 0, inside 1)`. Copy the hold time into `PIR_HOLD_MS` |
-| `ws2812` | LED ring on GPIO18 | Green → amber → red → purple → white, then one blue LED chasing around |
+| `rgb_led` | RGB LED: red GPIO18, green GPIO19, blue GPIO23 | Red, green, blue alone (the LED must match each printed line), then green → amber → red → purple |
 | `buzzer` | Buzzer on GPIO25 | One chirp, then 3 beeps, repeating |
-| `relay` | Relay on GPIO26 | `relay ON (GPIO26 = HIGH) -> fan should be SPINNING`, toggles every 3 s |
+| `fan` | Fan stand-in LED on GPIO26 (later the relay) | `fan ON  (GPIO26 = HIGH)  -> fan LED should be lit`, toggles every 3 s |
 
-Calibration values found here (PIR hold time and A/B order, MQ-135 RL and R₀, relay polarity) go into `firmware/door-node/include/config.h`. See **[docs/wiring.md](docs/wiring.md)** for the gotchas.
+Calibration values found here (PIR hold time and A/B order, fan output polarity) go into `firmware/door-node/include/config.h`. See **[docs/wiring.md](docs/wiring.md)** for the gotchas.
 
 ### No hardware yet? Simulate it
-Every bring-up sketch also runs in **Wokwi** with the full plan §5 wiring, the BME280 and MQ-135 can be driven with sliders, and the two PIRs with a click. See **[sim/wokwi/README.md](sim/wokwi/README.md)**:
+Every bring-up sketch also runs in **Wokwi** with the full plan §5 wiring, the BME280 can be driven with sliders, and the two PIRs with a click. See **[sim/wokwi/README.md](sim/wokwi/README.md)**:
 ```bash
 python sim/wokwi/wokwi_tool.py select pir --build   # then F1 -> Wokwi: Start Simulator in VS Code
 ```
