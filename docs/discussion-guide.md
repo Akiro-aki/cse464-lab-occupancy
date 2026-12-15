@@ -185,7 +185,6 @@ Owners follow plan §12. Short model answers follow each question; say them in y
 | R8(c) auto-reset → **Reset button + nightly reset** | Door PIRs can't see people sitting inside | Count can drift during the day until someone resets it |
 | Fan rule adjustable by staff (`cmd/fan_rule`, retained) | Different labs, different comfort levels | One more topic and validation path |
 | Laptop instead of Raspberry Pi | A Pi 4 costs 10,500 EGP; the handout says expensive parts aren't needed | The laptop must be on and on the same network during the demo |
-| Ultrasonic HC-SR04 pair as an **alternative** door sensor (plan §5.1) | Fixes the PIR limits: a reading every 60 ms, sees people standing still | Voltage divider per ECHO, threshold to calibrate per door, no wake-from-sleep on the door pins |
 
 ---
 
@@ -214,7 +213,6 @@ Saying these before the examiner does turns a weakness into evidence of understa
 - **"Can someone replay an old 'reset' command?"** The ACL lets only `nodered` publish to `cmd/#`, and TLS stops sniffing on the node's link. Commands aren't signed or timestamped, which is a fair limitation to mention.
 - **"What if two labs use the same broker?"** The topic tree has building and lab levels, the ACL scopes each node to its own lab, and the student app and Grafana pick up new labs automatically.
 - **"Why not count in Node-RED from raw PIR events?"** Counting must work when the network is down, and the door sign must react at once. The server only sees the result.
-- **"Which line of code would you change to switch to the ultrasonic sensors?"** None: it's a different build env (`lab_usb_ultrasonic`, flag `-D DOOR_ULTRASONIC`). Only `readDoorZones()` changes; `DoorCounter` still sees two "zone occupied" flags.
 - **"Did you use AI?"** Yes, and it's cited: [CITATIONS.md](CITATIONS.md) §5 logs each AI-drafted file. Each member reviewed and tested the files they own and can explain them. (Only say this if the sign-off column is actually filled in.)
 
 ---
